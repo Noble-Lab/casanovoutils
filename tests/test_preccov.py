@@ -1,16 +1,25 @@
+import numpy as np
 import polars as pl
 import polars.testing
 import pytest
 
 from casanovoutils.constants import Constants
 from casanovoutils.preccov import (
+    GraphPrecCov,
     _aa_match_batch,
     _aa_match_prefix,
-    align_tokens_with_gaps,
+    _add_fused_token_masses,
+    _match_residues,
+    average_precision,
     calc_precision_coverage,
+    cumulative_precision_coverage,
     fill_null_columns,
+    get_prec_cov_df,
+    handle_skipped_spectra,
     load_ground_truth_df,
-    mutate_row_as_dict,
+    mass_match_and_explode,
+    precision_at_coverage,
+    restrict_aa_positions,
 )
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
@@ -98,93 +107,6 @@ def test_load_ground_truth_df_raises_with_only_mztab(simple_df):
 def test_load_ground_truth_df_passthrough(simple_df):
     result = load_ground_truth_df(simple_df, None, None)
     polars.testing.assert_frame_equal(result, simple_df)
-
-
-# ── align_tokens_with_gaps ────────────────────────────────────────────────────
-
-
-def test_align_identical_sequences():
-    tokens = ["A", "B", "C"]
-    scores = [0.9, 0.8, 0.7]
-    pred, gt, sc = align_tokens_with_gaps(tokens, tokens[:], scores)
-    assert pred == tokens
-    assert gt == tokens
-    assert sc == scores
-
-
-def test_align_output_lengths_equal():
-    pred, gt, sc = align_tokens_with_gaps(
-        predicted=["A", "C"],
-        ground_truth=["A", "B", "C"],
-        scores=[1.0, 1.0],
-    )
-    assert len(pred) == len(gt) == len(sc)
-
-
-def test_align_inserts_gaps_in_predicted():
-    pred, gt, sc = align_tokens_with_gaps(
-        predicted=["A", "C"],
-        ground_truth=["A", "B", "C"],
-        scores=[1.0, 1.0],
-    )
-    assert "-" in pred
-
-
-def test_align_gap_score_is_min_score():
-    pred, gt, sc = align_tokens_with_gaps(
-        predicted=["A"],
-        ground_truth=["A", "B"],
-        scores=[1.0],
-    )
-    gap_scores = [s for s, p in zip(sc, pred) if p == "-"]
-    assert all(s == Constants.min_score for s in gap_scores)
-
-
-def test_align_empty_predicted():
-    pred, gt, sc = align_tokens_with_gaps([], ["A", "B"], [])
-    assert all(p == "-" for p in pred)
-    assert all(s == Constants.min_score for s in sc)
-
-
-def test_align_empty_sequences():
-    pred, gt, sc = align_tokens_with_gaps([], [], [])
-    assert pred == []
-    assert gt == []
-    assert sc == []
-
-
-# ── mutate_row_as_dict ────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def sample_row():
-    return {
-        Constants.predicted_tokens: ["A", "B", "C"],
-        Constants.ground_truth_tokens: ["A", "X", "C"],
-        Constants.aa_scores_column: [0.9, 0.8, 0.7],
-        Constants.aa_idx_column: None,
-    }
-
-
-def test_mutate_row_as_dict_returns_dict(sample_row):
-    result = mutate_row_as_dict(False, sample_row)
-    assert isinstance(result, dict)
-
-
-def test_mutate_row_as_dict_adds_aa_idx(sample_row):
-    result = mutate_row_as_dict(False, sample_row)
-    assert Constants.aa_idx_column in result
-    assert result[Constants.aa_idx_column] == list(
-        range(len(result[Constants.predicted_tokens]))
-    )
-
-
-def test_mutate_row_as_dict_aligned_lengths_equal(sample_row):
-    result = mutate_row_as_dict(False, sample_row)
-    n = len(result[Constants.predicted_tokens])
-    assert len(result[Constants.ground_truth_tokens]) == n
-    assert len(result[Constants.aa_scores_column]) == n
-    assert len(result[Constants.aa_idx_column]) == n
 
 
 # ── calc_precision_coverage ───────────────────────────────────────────────────
@@ -485,3 +407,282 @@ def test_get_prec_cov_df_aa_level_nterm_mod():
     assert out.height == 4
     assert out[Constants.aa_scores_column].to_list() == [0.9, 0.8, 0.7, 0.6]
     assert out["pc_is_correct"].all()
+
+
+# ── restrict_aa_positions ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def exploded_df():
+    # One row per ground truth residue.
+    return pl.DataFrame(
+        {
+            Constants.ground_truth_tokens: ["I", "L", "I", "A", "K"],
+            Constants.predicted_tokens: ["L", "A", "-", "A", "K"],
+            Constants.aa_scores_column: [0.9, 0.5, -1.0, 0.7, 0.6],
+        }
+    )
+
+
+def test_restrict_aa_positions_list(exploded_df):
+    result = restrict_aa_positions(exploded_df, ["I", "L"])
+    assert result[Constants.ground_truth_tokens].to_list() == ["I", "L", "I"]
+
+
+def test_restrict_aa_positions_comma_string(exploded_df):
+    result = restrict_aa_positions(exploded_df, "I, L")
+    assert result[Constants.ground_truth_tokens].to_list() == ["I", "L", "I"]
+
+
+def test_restrict_aa_positions_none_is_noop(exploded_df):
+    result = restrict_aa_positions(exploded_df, None)
+    polars.testing.assert_frame_equal(result, exploded_df)
+
+
+def test_restrict_aa_positions_empty_raises(exploded_df):
+    with pytest.raises(ValueError):
+        restrict_aa_positions(exploded_df, ",")
+
+
+def test_calc_precision_coverage_il_distinct_with_zero_threshold():
+    # With ind_mass_threshold=0, I and L (identical masses) no longer match.
+    df = pl.DataFrame(
+        {
+            Constants.predicted_tokens: [["P", "L", "K"], ["P", "I", "K"]],
+            Constants.ground_truth_tokens: [["P", "I", "K"], ["P", "I", "K"]],
+            Constants.pep_score_column: [0.9, 0.8],
+            Constants.aa_scores_column: ["", ""],
+        }
+    )
+    result = calc_precision_coverage(
+        df, Constants.pep_score_column, ind_mass_threshold=0.0
+    )
+    assert result["pc_is_correct"].to_list() == [False, True]
+
+
+def test_graph_prec_cov_add_series_shows_average_precision():
+    df = pl.DataFrame(
+        {
+            Constants.precision_column: [1.0, 0.5],
+            Constants.coverage_column: [0.5, 1.0],
+        }
+    )
+    graph = GraphPrecCov()
+    graph.add_series(df, "test")
+    assert graph.ax.get_legend_handles_labels()[1] == ["test 0.7500"]
+
+
+def test_average_precision_is_mean():
+    assert average_precision([1.0, 0.5, 2 / 3]) == pytest.approx((1 + 0.5 + 2 / 3) / 3)
+
+
+def test_average_precision_empty_is_nan():
+    assert np.isnan(average_precision([]))
+
+
+def test_precision_at_coverage():
+    precision = [1.0, 1.0, 2 / 3, 0.5]
+    assert precision_at_coverage(precision, 0.25) == 1.0
+    assert precision_at_coverage(precision, 0.6) == pytest.approx(2 / 3)
+    assert precision_at_coverage(precision, 1.0) == 0.5
+    # At least one prediction.
+    assert precision_at_coverage(precision, 0.01) == 1.0
+
+
+def test_precision_at_coverage_rejects_out_of_range():
+    with pytest.raises(ValueError):
+        precision_at_coverage([1.0], 0.0)
+
+
+# ── handle_skipped_spectra ────────────────────────────────────────────────────
+
+
+def test_handle_skipped_spectra_drops_by_default(nullable_df, pred_col):
+    result = handle_skipped_spectra(nullable_df, pred_col, False)
+    assert result[pred_col].to_list() == ["PEPTIDE"]
+
+
+def test_handle_skipped_spectra_penalize_keeps_with_min_score(nullable_df, pred_col):
+    result = fill_null_columns(
+        handle_skipped_spectra(nullable_df, pred_col, True), pred_col
+    )
+    assert len(result) == 2
+    assert result[Constants.pep_score_column].to_list() == [-1.0, 0.95]
+
+
+# ── _match_residues (prefix/suffix mass matching) ─────────────────────────────
+
+AA = {
+    "A": 71.037114,
+    "L": 113.084064,
+    "I": 113.084064,
+    "T": 101.047670,
+    "H": 137.058912,
+    "E": 129.042593,
+    "K": 128.094963,
+    "Q": 128.058578,
+    "G": 57.021464,
+    "N": 114.042927,
+    "[Acetyl]-": 42.010565,
+}
+
+
+def test_match_residues_identical():
+    correct, paired = _match_residues(list("TAEK"), list("TAEK"), AA, 0.5, 0)
+    assert correct.all()
+    assert paired == [0, 1, 2, 3]
+
+
+def test_match_residues_swap():
+    # Reference TAATLATHE, prediction TAATALTHE: the swapped A and L are
+    # wrong; prefix TAAT and suffix THE are right.
+    correct, paired = _match_residues(list("TAATALTHE"), list("TAATLATHE"), AA, 0.5, 0)
+    assert correct.tolist() == [True] * 4 + [False, False] + [True] * 3
+    # The suffix walk pairs the reference L (index 4) with the predicted A
+    # (index 4): suffixes LATHE and ALTHE have equal mass.
+    assert paired[4] == 4
+
+
+def test_match_residues_il_distinct_with_zero_threshold():
+    correct, _ = _match_residues(list("TALK"), list("TAIK"), AA, 0.5, 0)
+    assert correct.tolist() == [True, True, False, True]
+
+
+def test_match_residues_il_equivalent_with_mass_threshold():
+    correct, _ = _match_residues(list("TALK"), list("TAIK"), AA, 0.5, 0.1)
+    assert correct.all()
+
+
+def test_match_residues_kq_distinct_with_zero_threshold():
+    correct, _ = _match_residues(list("TAKE"), list("TAQE"), AA, 0.5, 0)
+    assert correct.tolist() == [True, True, False, True]
+
+
+def test_match_residues_paired_by_cumulative_mass():
+    # Prediction TGGK for reference TNK: GG and N have nearly equal mass, so
+    # the reference N is paired with the second G (prefixes TGG and TN
+    # agree) but is not correct.
+    correct, paired = _match_residues(list("TGGK"), list("TNK"), AA, 0.5, 0)
+    assert correct.tolist() == [True, False, True]
+    assert paired == [0, 2, 3]
+
+
+def test_match_residues_unpaired_reference_residue():
+    # Prediction TK for reference TAK: no predicted prefix or suffix ends at
+    # the reference A, so A is not paired.
+    correct, paired = _match_residues(list("TK"), list("TAK"), AA, 0.5, 0)
+    assert correct.tolist() == [True, False, True]
+    assert paired == [0, None, 1]
+
+
+def test_match_residues_combined_nterm_token():
+    aa = _add_fused_token_masses(AA, {"[Acetyl]-T"})
+    assert aa["[Acetyl]-T"] == pytest.approx(AA["[Acetyl]-"] + AA["T"])
+    correct, _ = _match_residues(
+        ["[Acetyl]-T", "A", "K"], ["[Acetyl]-T", "A", "K"], aa, 0.5, 0
+    )
+    assert correct.all()
+    correct, _ = _match_residues(["T", "A", "K"], ["[Acetyl]-T", "A", "K"], aa, 0.5, 0)
+    # Prefix masses differ by 42 Da; only the suffix (A, K) matches.
+    assert correct.tolist() == [False, True, True]
+
+
+def test_match_residues_empty_prediction():
+    correct, paired = _match_residues([], list("TAK"), AA, 0.5, 0)
+    assert correct.tolist() == [False, False, False]
+    assert paired == [None, None, None]
+
+
+# ── mass_match_and_explode / cumulative_precision_coverage ───────────────────
+
+
+@pytest.fixture
+def tokenized_psms():
+    return pl.DataFrame(
+        {
+            Constants.predicted_tokens: [list("TALK"), list("TAIK"), [], list("TK")],
+            Constants.ground_truth_tokens: [
+                list("TAIK"),
+                list("TAIK"),
+                list("GK"),
+                list("TAK"),
+            ],
+            Constants.aa_scores_column: [
+                [0.9, 0.8, 0.7, 0.6],
+                [0.5, 0.4, 0.3],
+                [],
+                [0.2, 0.1],
+            ],
+            Constants.pep_score_column: [0.9, 0.5, -1.0, 0.2],
+        }
+    )
+
+
+def test_mass_match_and_explode_one_row_per_reference_residue(tokenized_psms):
+    result = mass_match_and_explode(tokenized_psms, 0.5, 0.0, None)
+    assert result[Constants.ground_truth_tokens].to_list() == list("TAIKTAIKGKTAK")
+    assert result["pc_is_correct"].to_list() == (
+        [True, True, False, True] + [True] * 4 + [False, False] + [True, False, True]
+    )
+
+
+def test_mass_match_and_explode_scores(tokenized_psms):
+    result = mass_match_and_explode(tokenized_psms, 0.5, 0.0, None)
+    scores = result[Constants.aa_scores_column].to_list()
+    assert scores[:4] == [0.9, 0.8, 0.7, 0.6]
+    # Second PSM has 3 scores for 4 residues: every residue gets min_score.
+    assert scores[4:8] == [Constants.min_score] * 4
+    # Empty prediction: unpaired reference residues get min_score.
+    assert scores[8:10] == [Constants.min_score] * 2
+    # TK for TAK: A is unpaired.
+    assert scores[10:] == [0.2, Constants.min_score, 0.1]
+    assert result[Constants.predicted_tokens].to_list()[10:] == ["T", "-", "K"]
+
+
+def test_cumulative_precision_coverage():
+    df = pl.DataFrame({"s": [0.1, 0.9, 0.5], "pc_is_correct": [False, True, True]})
+    result = cumulative_precision_coverage(df, "s")
+    assert result["pc_precision"].to_list() == pytest.approx([1.0, 1.0, 2 / 3])
+    assert result["pc_coverage"].to_list() == pytest.approx([1 / 3, 2 / 3, 1.0])
+
+
+def test_get_prec_cov_df_aa_restrict_requires_aa_level(tokenized_psms):
+    with pytest.raises(ValueError):
+        get_prec_cov_df(ground_truth_df=tokenized_psms, aa_restrict="I,L")
+
+
+def test_aa_match_prefix_identical_tokens_match_at_zero_threshold():
+    # With ind_mass_threshold=0, identical tokens still match (I and L do not).
+    matches, pep_match = _aa_match_prefix(list("PIK"), list("PIK"), AA, 0.5, 0.0)
+    assert pep_match
+    matches, pep_match = _aa_match_prefix(list("PLK"), list("PIK"), AA, 0.5, 0.0)
+    assert not pep_match
+
+
+def test_get_prec_cov_df_aa_level_unknown_token_raises():
+    df = pl.DataFrame(
+        {
+            Constants.ground_truth_sequence_column: ["PEPK"],
+            "mztab_sequence": ["PEPK"],
+            Constants.pep_score_column: [0.9],
+            Constants.aa_scores_column: ["0.9,0.8,0.7,0.6"],
+        }
+    )
+    with pytest.raises(ValueError, match="missing from the residue map"):
+        get_prec_cov_df(
+            ground_truth_df=df, aa_level=True, residues_path=_residues_without_k()
+        )
+
+
+def _residues_without_k():
+    import tempfile
+
+    import yaml
+
+    from casanovoutils.residues import get_residues
+
+    residues = {k: v for k, v in get_residues().items() if k != "K"}
+    path = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+    yaml.safe_dump(residues, path)
+    path.close()
+    return path.name

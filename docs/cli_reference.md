@@ -277,8 +277,12 @@ the residue map, or the command stops with an error naming the tokens; pass
 | `--mztab_df` | path | `None` | mzTab DataFrame (required if `ground_truth_df` is omitted) |
 | `--residues_path` | path | `None` | Custom residue mass YAML; uses bundled file if omitted |
 | `--replace_isoleucine_with_leucine` | bool | `True` | Treat I and L as equivalent |
-| `--aa_level` | bool | `False` | Compute per-amino-acid rather than per-peptide metrics |
+| `--aa_level` | bool | `False` | Evaluate each ground-truth amino acid rather than each peptide: a residue is correct if a prefix or suffix within `--cum_mass_threshold` of the predicted prefix or suffix pairs it with a matching predicted residue; it is ranked by that residue's score, and an unpaired residue gets score -1 |
 | `--out_path` | path | `None` | Output file path for the resulting DataFrame |
+| `--cum_mass_threshold` | float | `0.5` | Prefix/suffix mass tolerance (Da) for matching predicted to ground-truth residues |
+| `--ind_mass_threshold` | float | `0.1` | Maximum mass difference (Da) for two different residues to match; the default lets I/L and K/Q match, `0` requires an exact token match (use with `--replace_isoleucine_with_leucine False` to evaluate I and L as distinct) |
+| `--aa_restrict` | str or list | `None` | With `--aa_level`, keep only ground-truth residues of these types (e.g. `I,L`) |
+| `--penalize_skipped_spectra` | bool | `False` | Keep spectra with no prediction (skipped by Casanovo) with score -1, so they count as incorrect; by default they are dropped |
 
 **Example:**
 
