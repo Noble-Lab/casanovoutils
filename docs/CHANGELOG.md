@@ -11,8 +11,9 @@
   incorrect predictions at the peptide level
 - `preccov get_pc_df`: `--aa_restrict` (e.g. `I,L`) restricts
   amino-acid-level curves to ground-truth residues of the given types.
-- `preccov get_pc_df`: `--penalize_skipped_spectra` keeps spectra with no
-  prediction, with score -1; by default they are now dropped.
+- `preccov get_pc_df`: `--penalize_skipped_spectra` (default `true`, the
+  previous behavior) keeps spectra with no prediction at score -1;
+  `--penalize_skipped_spectra false` drops them instead.
 - `casanovoutils mgf pipeline`: chain shuffle, downsample, and purge-redundant
   in a single command with each stage independently optional.
 - `casanovoutils mgf purge-redundant`: remove near-duplicate peaks within each

@@ -497,7 +497,7 @@ def test_precision_at_coverage_rejects_out_of_range():
 # ── handle_skipped_spectra ────────────────────────────────────────────────────
 
 
-def test_handle_skipped_spectra_drops_by_default(nullable_df, pred_col):
+def test_handle_skipped_spectra_drops_when_not_penalized(nullable_df, pred_col):
     result = handle_skipped_spectra(nullable_df, pred_col, False)
     assert result[pred_col].to_list() == ["PEPTIDE"]
 
@@ -686,3 +686,23 @@ def _residues_without_k():
     yaml.safe_dump(residues, path)
     path.close()
     return path.name
+
+
+def test_get_prec_cov_df_penalizes_skipped_spectra_by_default():
+    df = pl.DataFrame(
+        {
+            Constants.ground_truth_sequence_column: ["PEPK", "GGK"],
+            "mztab_sequence": ["PEPK", None],
+            Constants.pep_score_column: [0.9, None],
+            Constants.aa_scores_column: ["0.9,0.8,0.7,0.6", None],
+        }
+    )
+    penalized = get_prec_cov_df(ground_truth_df=df)
+    assert penalized.height == 2
+    assert penalized[Constants.pep_score_column].to_list() == [0.9, -1.0]
+    dropped = get_prec_cov_df(ground_truth_df=df, penalize_skipped_spectra=False)
+    assert dropped.height == 1
+    # Amino acid level: every residue of the skipped spectrum gets -1.
+    aa = get_prec_cov_df(ground_truth_df=df, aa_level=True)
+    assert aa.height == 7
+    assert aa[Constants.aa_scores_column].to_list()[4:] == [-1.0] * 3

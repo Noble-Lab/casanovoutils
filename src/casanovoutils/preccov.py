@@ -1056,7 +1056,7 @@ def get_prec_cov_df(
     cum_mass_threshold: float = 0.5,
     ind_mass_threshold: float = 0.1,
     aa_restrict: Optional[str | list[str] | tuple[str, ...]] = None,
-    penalize_skipped_spectra: bool = False,
+    penalize_skipped_spectra: bool = True,
 ) -> pl.DataFrame:
     """
     Build a precision-coverage DataFrame from predicted and ground truth PSMs.
@@ -1118,11 +1118,13 @@ def get_prec_cov_df(
         a combined token (e.g. ``"[Acetyl]-L"``) that does not match ``"L"``.
     penalize_skipped_spectra : bool, optional
         How to treat ground truth spectra with no prediction (spectra that
-        Casanovo skipped, e.g. because they had too few peaks). If ``False``
-        (default), they are dropped, so coverage is relative to the
-        predicted spectra. If ``True``, they are kept with a prediction
-        score of -1 and an empty prediction, so they rank last, count as
-        incorrect, and coverage is relative to all ground truth spectra.
+        Casanovo skipped, e.g. because they had too few peaks, or for which
+        it found no valid peptide). If ``True`` (default), they are kept
+        with a prediction score of -1 and an empty prediction, so they rank
+        last, count as incorrect (at the amino acid level, every residue of
+        such a spectrum does), and coverage is relative to all ground truth
+        spectra. If ``False``, they are dropped, so coverage is relative to
+        the predicted spectra.
 
     Returns
     -------
