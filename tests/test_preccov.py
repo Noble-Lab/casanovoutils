@@ -597,10 +597,54 @@ def test_match_residues_combined_nterm_token():
 def test_match_residues_no_predicted_residue_paired_twice():
     # Prediction TAK for reference TAKTAK: the prefix pass pairs the three
     # predicted residues with the first TAK; the suffix pass would pair them
-    # again with the second TAK, so it stops.
+    # again with the second TAK, so it skips them.
     correct, paired = _match_residues(list("TAK"), list("TAKTAK"), AA, 0.5, 0)
     assert correct.tolist() == [True] * 3 + [False] * 3
     assert paired == [0, 1, 2, None, None, None]
+
+
+def test_match_residues_suffix_continues_past_conflicting_pair():
+    # Real Casanovo test-set PSMs. In the first, the prefix pass pairs the
+    # reference R (index 15) with the predicted G (index 16) by chance (PG
+    # and R differ by 0.01 Da); the suffix pass then pairs that R with the
+    # predicted P (index 15), and must continue to the equal-mass middle
+    # LLFIGKILDP. In the second, the prefix pass pairs the predicted R
+    # (index 21) with the reference A; the suffix pass meets that R paired
+    # with the reference G and must continue to KGSVLFNIGALHT.
+    aa = {
+        **AA,
+        "D": 115.026943,
+        "F": 147.068414,
+        "P": 97.052764,
+        "R": 156.101111,
+        "S": 87.032028,
+        "V": 99.068414,
+    }
+    correct, paired = _match_residues(
+        list("TTASSLLFLGKLLDPPGR"), list("TDTGALLFIGKILDPRGP"), aa, 0.5, 0
+    )
+    assert correct.tolist() == [True] + [False] * 4 + [True] * 3 + [
+        False,
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert paired[5:15] == list(range(5, 15))
+    correct, _ = _match_residues(
+        list("ALAFTKGSVLFNLGALHTSGPRK"),
+        list("ALAFEKGSVLFNIGALHTQIGAR"),
+        aa,
+        0.5,
+        0,
+    )
+    assert correct.sum() == 16
+    assert correct[5:18].sum() == 12  # all but I (index 12)
 
 
 def test_match_residues_empty_prediction():
