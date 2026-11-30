@@ -489,6 +489,13 @@ def test_precision_at_coverage():
     assert precision_at_coverage(precision, 0.01) == 1.0
 
 
+def test_precision_at_coverage_exact_grid_point():
+    # 0.07 * 100 is 7.000000000000001 in floating point; rank 7 is still used.
+    precision = [1.0] * 7 + [7 / 8] + [0.5] * 92
+    assert precision_at_coverage(precision, 0.07) == 1.0
+    assert precision_at_coverage(precision, 0.071) == 7 / 8
+
+
 def test_precision_at_coverage_rejects_out_of_range():
     with pytest.raises(ValueError):
         precision_at_coverage([1.0], 0.0)
@@ -585,6 +592,15 @@ def test_match_residues_combined_nterm_token():
     correct, _ = _match_residues(["T", "A", "K"], ["[Acetyl]-T", "A", "K"], aa, 0.5, 0)
     # Prefix masses differ by 42 Da; only the suffix (A, K) matches.
     assert correct.tolist() == [False, True, True]
+
+
+def test_match_residues_no_predicted_residue_paired_twice():
+    # Prediction TAK for reference TAKTAK: the prefix pass pairs the three
+    # predicted residues with the first TAK; the suffix pass would pair them
+    # again with the second TAK, so it stops.
+    correct, paired = _match_residues(list("TAK"), list("TAKTAK"), AA, 0.5, 0)
+    assert correct.tolist() == [True] * 3 + [False] * 3
+    assert paired == [0, 1, 2, None, None, None]
 
 
 def test_match_residues_empty_prediction():

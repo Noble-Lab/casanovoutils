@@ -51,7 +51,8 @@ uv pip install casanovoutils
 
 **Are isoleucine (I) and leucine (L) treated as the same amino acid?**
 
-By default, yes. Pass `--noreplace_i_l` to require an exact match.
+By default, yes (`--replace_isoleucine_with_leucine True`). Pass
+`--replace_isoleucine_with_leucine False` to require an exact match.
 
 **What happens to spectra that are missing from the mzTab output?**
 

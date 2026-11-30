@@ -45,7 +45,10 @@
 - `preccov get_pc_df --aa_level` now judges each ground-truth residue by
   prefix/suffix mass matching (as Casanovo does), with one row per
   ground-truth residue, ranked by the score of the paired predicted residue
-  (-1 if none), instead of aligning sequences with gaps. The alignment code
+  (-1 if none), instead of aligning sequences with gaps. Unlike Casanovo,
+  the suffix pass stops where it would pair a predicted residue already
+  paired with a different ground-truth residue by the prefix pass, so no
+  predicted residue counts twice. The alignment code
   (`casanovoutils.align`, `align_and_explode`, `mutate_row_as_dict`, and the
   `--align_tie_beak_suffix` option) is removed.
 - `GraphPrecCov` reports the average precision as the mean precision over

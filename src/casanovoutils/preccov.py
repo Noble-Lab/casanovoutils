@@ -94,7 +94,9 @@ def precision_at_coverage(precision: np.ndarray, coverage: float) -> float:
     precision = np.asarray(precision, dtype=float)
     if not precision.size:
         return float("nan")
-    k = max(int(np.ceil(coverage * precision.size)), 1)
+    # Smallest k with k / n >= coverage; the tolerance keeps, e.g., 0.07 * 100
+    # (7.000000000000001 in floating point) at rank 7.
+    k = max(int(np.ceil(coverage * precision.size - 1e-9)), 1)
     return float(precision[k - 1])
 
 
@@ -529,6 +531,12 @@ def _match_residues(
     ``ind_mass_threshold > 0``) known residues whose masses differ by less
     than ``ind_mass_threshold``.
 
+    The suffix pass stops at the first pair that would cross the prefix
+    pass: a predicted residue already paired with a different ground truth
+    residue in the prefix pass, or vice versa. Each predicted residue is
+    therefore paired with at most one ground truth residue (so predicted TAK
+    against ground truth TAKTAK is correct only at the first three residues).
+
     Parameters
     ----------
     predicted, ground_truth : list[str]
@@ -566,6 +574,8 @@ def _match_residues(
         m1, m2 = pred_mass[i], gt_mass[j]
         return m1 is not None and m2 is not None and abs(m1 - m2) < ind_mass_threshold
 
+    # Ground truth index paired with each predicted residue in the prefix pass.
+    pred_prefix_pair: list[Optional[int]] = [None] * len(predicted)
     for step, pair in ((1, prefix_pair), (-1, suffix_pair)):
         i1, i2 = (0, 0) if step == 1 else (len(predicted) - 1, n_gt - 1)
         cum1 = cum2 = 0.0
@@ -573,7 +583,14 @@ def _match_residues(
             m1 = pred_mass[i1] or 0.0
             m2 = gt_mass[i2] or 0.0
             if abs((cum1 + m1) - (cum2 + m2)) < cum_mass_threshold:
+                if step == -1 and (
+                    pred_prefix_pair[i1] not in (None, i2)
+                    or prefix_pair[i2] not in (None, i1)
+                ):
+                    break  # would cross the prefix pass
                 pair[i2] = i1
+                if step == 1:
+                    pred_prefix_pair[i1] = i2
                 if matched[i2] is None and is_match(i1, i2):
                     correct[i2] = True
                     matched[i2] = i1
