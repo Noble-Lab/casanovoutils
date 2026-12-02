@@ -59,8 +59,10 @@
   `np.trapz`; on the evenly spaced coverage grid the two differ by at most
   1/n. New `precision_at_coverage` gives the precision at a coverage level.
 - `preccov get_pc_df`: identical tokens always match again, so
-  `--ind_mass_threshold 0` evaluates residues by exact token identity (I and
-  L distinct, K and Q distinct). Previously a match required a mass
+  `--ind_mass_threshold 0` evaluates residues by exact token identity (K and
+  Q distinct; I and L distinct too when combined with
+  `--replace_isoleucine_with_leucine False`, since otherwise I is rewritten
+  as L before matching). Previously a match required a mass
   difference strictly below the threshold, so a threshold of 0 matched
   nothing.
 - All CLI entry points consolidated into a single `casanovoutils` command with
