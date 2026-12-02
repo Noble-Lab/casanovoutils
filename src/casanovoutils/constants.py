@@ -2,8 +2,8 @@
 Shared constants for column names and sentinel values used across the package.
 """
 
-from typing import Optional
 import logging
+from typing import Optional
 
 import polars as pl
 
@@ -27,7 +27,7 @@ class Constants:
         Name of the column holding peptide-level search engine scores.
     aa_idx_column : str
         Name of the column holding per-amino-acid positional indices,
-        added during alignment and explosion.
+        added when PSMs are exploded to one row per predicted residue.
     precision_column : str
         Name of the column holding cumulative precision values computed
         by ``calc_precision_coverage``.
@@ -37,7 +37,9 @@ class Constants:
     proforma_column : str
         Name of the mzTab column holding the ProForma peptidoform sequence.
     min_score : float
-        Sentinel score assigned to gap positions during sequence alignment.
+        Sentinel score for missing predictions: skipped spectra (with
+        ``penalize_skipped_spectra``) and residues without a per-residue
+        score.
     """
 
     ground_truth_sequence_column: str = "mgf_seq"

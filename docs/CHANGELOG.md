@@ -9,6 +9,11 @@
   annotation, from a Casanovo mzTab result and its peak file.
 - `casanovoutils visualize_errors`: creates mirror plots of the top scoring
   incorrect predictions at the peptide level
+- `preccov get_pc_df`: `--aa_restrict` (e.g. `I,L`) restricts
+  amino-acid-level curves to ground-truth residues of the given types.
+- `preccov get_pc_df`: `--penalize_skipped_spectra` (default `true`, the
+  previous behavior) keeps spectra with no prediction at score -1;
+  `--penalize_skipped_spectra false` drops them instead.
 - `casanovoutils mgf pipeline`: chain shuffle, downsample, and purge-redundant
   in a single command with each stage independently optional.
 - `casanovoutils mgf purge-redundant`: remove near-duplicate peaks within each
@@ -37,6 +42,27 @@
   `casanovoutils mgf shuffle` should now be invoked as
   `casanovoutils mgfutils shuffle`.
 - Removed `downsample` subcommand under `mgfutils`
+- `preccov get_pc_df --aa_level` now pairs each ground-truth residue with
+  at most one predicted residue by prefix/suffix mass matching, with one row
+  per ground-truth residue, ranked by the score of the paired predicted
+  residue (-1 if none), instead of aligning sequences with gaps. Two
+  residues pair when the masses of the residues *before* them (prefix pass)
+  or *after* them (suffix pass) differ by less than `--cum_mass_threshold`.
+  As in Casanovo, the suffix pass runs only from the first residue the
+  prefix pass gets wrong. Unlike Casanovo, which compares masses including
+  the current residue, a substituted residue of a different mass is still
+  paired, so it is ranked by its predicted score rather than at -1. The alignment code
+  (`casanovoutils.align`, `align_and_explode`, `mutate_row_as_dict`, and the
+  `--align_tie_beak_suffix` option) is removed.
+- `GraphPrecCov` reports the average precision as the mean precision over
+  all coverage levels (new `average_precision`) instead of integrating with
+  `np.trapz`; on the evenly spaced coverage grid the two differ by at most
+  1/n. New `precision_at_coverage` gives the precision at a coverage level.
+- `preccov get_pc_df`: identical tokens always match again, so
+  `--ind_mass_threshold 0` evaluates residues by exact token identity (I and
+  L distinct, K and Q distinct). Previously a match required a mass
+  difference strictly below the threshold, so a threshold of 0 matched
+  nothing.
 - All CLI entry points consolidated into a single `casanovoutils` command with
   nested subcommands (`mgf`, `denovo`, `dump-residues`). The previous separate
   entry points (`graph-prec-cov`, `downsample-ms`, `mgf-utils`,

@@ -40,7 +40,6 @@ faq
 api/mgfutils
 api/mzmlutils
 api/denovoutils
-api/align
 api/preccov
 api/residues
 api/constants

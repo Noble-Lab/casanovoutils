@@ -1,8 +1,8 @@
 """
 casanovoutils — utilities for working with de novo peptide sequencing data.
 
-Provides MGF file processing, precision/coverage evaluation, sequence
-alignment, and residue mass vocabulary management. Exposes
+Provides MGF file processing, precision/coverage evaluation, and residue
+mass vocabulary management. Exposes
 ``configure_logging`` for consistent log setup across submodules.
 """
 
