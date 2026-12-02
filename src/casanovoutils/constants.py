@@ -27,7 +27,11 @@ class Constants:
         Name of the column holding peptide-level search engine scores.
     aa_idx_column : str
         Name of the column holding per-amino-acid positional indices,
-        added when PSMs are exploded to one row per predicted residue.
+        added when PSMs are exploded to one row per ground-truth residue.
+        The index is the residue's 0-based position in the ground-truth
+        sequence, not in the prediction: after an insertion or deletion
+        it differs from the paired predicted residue's position, so it
+        must not be used to index predicted tokens or scores.
     precision_column : str
         Name of the column holding cumulative precision values computed
         by ``calc_precision_coverage``.

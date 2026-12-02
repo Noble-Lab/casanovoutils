@@ -675,7 +675,9 @@ def mass_match_and_explode(
     ground truth residue, with its correctness (``"pc_is_correct"``), the
     paired predicted residue in ``Constants.predicted_tokens`` (``gap`` if
     none), and that predicted residue's score in
-    ``Constants.aa_scores_column``. A ground truth residue with no paired
+    ``Constants.aa_scores_column``. ``Constants.aa_idx_column`` holds each
+    row's 0-based position in the ground truth sequence; it is not the
+    paired predicted residue's position. A ground truth residue with no paired
     predicted residue gets ``Constants.min_score`` and is incorrect, as is
     every residue of a PSM with no prediction. PSMs whose number of
     per-residue scores differs from the number of predicted tokens get
