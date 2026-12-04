@@ -1,3 +1,4 @@
+import logging
 import numpy as np
 import polars as pl
 import polars.testing
@@ -442,6 +443,53 @@ def test_restrict_aa_positions_none_is_noop(exploded_df):
 def test_restrict_aa_positions_empty_raises(exploded_df):
     with pytest.raises(ValueError):
         restrict_aa_positions(exploded_df, ",")
+
+
+@pytest.fixture
+def modified_df():
+    return pl.DataFrame(
+        {
+            Constants.ground_truth_tokens: [
+                "L",
+                "[Acetyl]-L",
+                "M",
+                "M[Oxidation]",
+                "[Acetyl]-M[Oxidation]",
+                "C[Carbamidomethyl]",
+                "[+25.980265]-K",
+                "K",
+            ]
+        }
+    )
+
+
+def test_restrict_aa_positions_keeps_modified_forms(modified_df):
+    result = restrict_aa_positions(modified_df, "L,M,C")
+    assert result[Constants.ground_truth_tokens].to_list() == [
+        "L",
+        "[Acetyl]-L",
+        "M",
+        "M[Oxidation]",
+        "[Acetyl]-M[Oxidation]",
+        "C[Carbamidomethyl]",
+    ]
+    result = restrict_aa_positions(modified_df, ["K"])
+    assert result[Constants.ground_truth_tokens].to_list() == ["[+25.980265]-K", "K"]
+
+
+def test_restrict_aa_positions_modified_token_is_exact(modified_df):
+    result = restrict_aa_positions(modified_df, ["M[Oxidation]"])
+    assert result[Constants.ground_truth_tokens].to_list() == ["M[Oxidation]"]
+
+
+def test_restrict_aa_positions_warns_for_absent_token(modified_df, caplog):
+    # With I converted to L before the filter, "I" matches nothing.
+    with caplog.at_level(logging.WARNING):
+        result = restrict_aa_positions(modified_df, "I,L")
+    assert result[Constants.ground_truth_tokens].to_list() == ["L", "[Acetyl]-L"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "'I'" in warnings[0]
 
 
 def test_calc_precision_coverage_il_distinct_with_zero_threshold():

@@ -1096,6 +1096,11 @@ def tokenize_and_parse_scores(
     )
 
 
+# Leading N-terminal modification(s) ("[Acetyl]-") then the residue letter;
+# anything after the letter (e.g. "[Oxidation]") is its modification.
+_BASE_RESIDUE_PATTERN = r"^(?:\[[^\]]*\]-?)*([A-Za-z])"
+
+
 def restrict_aa_positions(
     df: pl.DataFrame,
     aa_restrict: Optional[str | list[str] | tuple[str, ...]],
@@ -1103,14 +1108,24 @@ def restrict_aa_positions(
     """
     Keep only ground truth residues of the given types.
 
+    A requested single-letter residue keeps every form of it, unmodified or
+    modified: ``"M"`` keeps ``"M"`` and ``"M[Oxidation]"``, ``"C"`` keeps
+    ``"C[Carbamidomethyl]"``, and ``"L"`` keeps a residue with a fused
+    N-terminal modification such as ``"[Acetyl]-L"``. Any other requested
+    token (e.g. ``"M[Oxidation]"``) keeps only that exact token.
+
+    The filter sees tokens after tokenization, so when isoleucine is
+    replaced with leucine every I is already L. A warning is logged for each
+    requested token that matches no ground truth residue.
+
     Parameters
     ----------
     df : pl.DataFrame
         Output of :func:`mass_match_and_explode`: one row per ground truth
         residue.
     aa_restrict : str or list of str, optional
-        Ground truth tokens to keep, as a list or a comma-separated string.
-        If ``None``, the DataFrame is returned unchanged.
+        Residues to keep, as a list or a comma-separated string. If
+        ``None``, the DataFrame is returned unchanged.
 
     Returns
     -------
@@ -1120,14 +1135,33 @@ def restrict_aa_positions(
     if aa_restrict is None:
         return df
     if isinstance(aa_restrict, str):
-        aa_restrict = [t.strip() for t in aa_restrict.split(",")]
-    keep = [t for t in aa_restrict if t]
+        aa_restrict = aa_restrict.split(",")
+    keep = [t.strip() for t in aa_restrict if t.strip()]
     if not keep:
         raise ValueError("aa_restrict must name at least one token")
+    token = pl.col(Constants.ground_truth_tokens)
+    base = token.str.extract(_BASE_RESIDUE_PATTERN, 1)
+    hits = {
+        t: (base == t) if len(t) == 1 and t.isalpha() else (token == t) for t in keep
+    }
+    counts = df.select(
+        **{f"n{k}": h.fill_null(False).sum() for k, h in enumerate(hits.values())}
+    ).row(0)
+    for t, n in zip(keep, counts):
+        if n == 0:
+            hint = (
+                " (with replace_isoleucine_with_leucine, I is converted to L "
+                "before this filter)"
+                if t == "I"
+                else ""
+            )
+            logging.warning(
+                "aa_restrict: no ground truth residue matches %r%s", t, hint
+            )
     n_before = len(df)
-    df = df.filter(pl.col(Constants.ground_truth_tokens).is_in(keep))
+    df = df.filter(pl.any_horizontal(*hits.values()).fill_null(False))
     logging.info(
-        "Restricted to ground truth tokens %s: %d of %d residues",
+        "Restricted to ground truth residues %s: %d of %d residues",
         ",".join(keep),
         len(df),
         n_before,
@@ -1202,10 +1236,13 @@ def get_prec_cov_df(
     aa_restrict : str or list of str, optional
         Amino acid level only. If given, keep only ground truth residues of
         these types (a list, or a comma-separated string such as ``"I,L"``)
-        before computing precision and coverage. Tokens are compared after
+        before computing precision and coverage. A single-letter residue
+        also keeps its modified forms, including those with a fused
+        N-terminal modification (``"L"`` keeps ``"[Acetyl]-L"``; see
+        :func:`restrict_aa_positions`). The filter is applied after
         tokenization, so with ``replace_isoleucine_with_leucine=True`` every
-        I is already L, and a residue carrying an N-terminal modification is
-        a combined token (e.g. ``"[Acetyl]-L"``) that does not match ``"L"``.
+        I is already L. A requested token matching no ground truth residue
+        logs a warning.
     penalize_skipped_spectra : bool, optional
         How to treat ground truth spectra with no prediction (spectra that
         Casanovo skipped, e.g. because they had too few peaks, or for which

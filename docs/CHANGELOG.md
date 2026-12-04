@@ -10,7 +10,9 @@
 - `casanovoutils visualize_errors`: creates mirror plots of the top scoring
   incorrect predictions at the peptide level
 - `preccov get_pc_df`: `--aa_restrict` (e.g. `I,L`) restricts
-  amino-acid-level curves to ground-truth residues of the given types.
+  amino-acid-level curves to ground-truth residues of the given types,
+  including their modified forms (`L` keeps `[Acetyl]-L`). It applies after
+  any I-to-L conversion and warns about types that match no residue.
 - `preccov get_pc_df`: `--penalize_skipped_spectra` (default `true`, the
   previous behavior) keeps spectra with no prediction at score -1;
   `--penalize_skipped_spectra false` drops them instead.
