@@ -49,7 +49,8 @@
   residues pair when the masses of the residues *before* them (prefix pass)
   or *after* them (suffix pass) differ by less than `--cum_mass_threshold`.
   As in Casanovo, the suffix pass runs only from the first residue the
-  prefix pass gets wrong. Unlike Casanovo, which compares masses including
+  prefix pass gets wrong, and a residue is correct if either pass pairs it
+  correctly; each predicted residue is paired at most once. Unlike Casanovo, which compares masses including
   the current residue, a substituted residue of a different mass is still
   paired, so it is ranked by its predicted score rather than at -1. The alignment code
   (`casanovoutils.align`, `align_and_explode`, `mutate_row_as_dict`, and the

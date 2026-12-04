@@ -190,8 +190,12 @@ def tokenize_helper(
     Returns
     -------
     list[str]
-        Ordered list of token strings representing the peptide.
+        Ordered list of token strings representing the peptide; empty for
+        an empty sequence (e.g. a spectrum Casanovo skipped).
     """
+    # pyteomics 5 refuses to parse an empty ProForma sequence.
+    if not seq:
+        return []
     out = tokenizer.split(seq)
 
     if len(out) > 1 and out[0].startswith("[") and combine_n_term:
