@@ -281,7 +281,7 @@ the residue map, or the command stops with an error naming the tokens; pass
 | `--out_path` | path | `None` | Output file path for the resulting DataFrame |
 | `--cum_mass_threshold` | float | `0.5` | Prefix/suffix mass tolerance (Da) for matching predicted to ground-truth residues |
 | `--ind_mass_threshold` | float | `0.1` | Maximum mass difference (Da) for two different residues to match; the default lets I/L and K/Q match, `0` requires an exact token match (use with `--replace_isoleucine_with_leucine False` to evaluate I and L as distinct) |
-| `--aa_restrict` | str or list | `None` | With `--aa_level`, keep only ground-truth residues of these types (e.g. `I,L`). A single letter also keeps its modified forms, including N-terminally modified ones (`L` keeps `[Acetyl]-L`). Applied after I is converted to L (if `--replace_isoleucine_with_leucine`); a type matching no residue logs a warning |
+| `--aa_restrict` | str or list | `None` | With `--aa_level`, keep only ground-truth residues of these types (e.g. `I,L`). A single letter also keeps its modified forms, including N-terminally modified ones (`L` keeps `[Acetyl]-L`). Applied after I is converted to L (if `--replace_isoleucine_with_leucine`); a type matching no residue logs a warning, and a type listed twice is an error |
 | `--penalize_skipped_spectra` | bool | `True` | Keep spectra with no prediction (e.g. skipped by Casanovo) with score -1, so they count as incorrect and coverage is relative to all ground-truth spectra; `false` drops them |
 
 **Example:**

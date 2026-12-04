@@ -1103,6 +1103,27 @@ def tokenize_and_parse_scores(
 _BASE_RESIDUE_PATTERN = r"^(?:\[[^\]]*\]-?)*([A-Za-z])"
 
 
+def _parse_aa_restrict(
+    aa_restrict: str | list[str] | tuple[str, ...],
+) -> list[str]:
+    """Split and check an ``aa_restrict`` value.
+
+    Raises
+    ------
+    ValueError
+        If it names no token, or names a token more than once.
+    """
+    if isinstance(aa_restrict, str):
+        aa_restrict = aa_restrict.split(",")
+    keep = [t.strip() for t in aa_restrict if t.strip()]
+    if not keep:
+        raise ValueError("aa_restrict must name at least one token")
+    repeated = sorted({t for t in keep if keep.count(t) > 1})
+    if repeated:
+        raise ValueError(f"aa_restrict lists a token more than once: {repeated}")
+    return keep
+
+
 def restrict_aa_positions(
     df: pl.DataFrame,
     aa_restrict: Optional[str | list[str] | tuple[str, ...]],
@@ -1126,22 +1147,22 @@ def restrict_aa_positions(
         Output of :func:`mass_match_and_explode`: one row per ground truth
         residue.
     aa_restrict : str or list of str, optional
-        Residues to keep, as a list or a comma-separated string. If
-        ``None``, the DataFrame is returned unchanged.
+        Residues to keep, as a list or a comma-separated string, each named
+        once. If ``None``, the DataFrame is returned unchanged.
 
     Returns
     -------
     pl.DataFrame
         The filtered DataFrame.
+
+    Raises
+    ------
+    ValueError
+        If ``aa_restrict`` names no token, or names a token more than once.
     """
     if aa_restrict is None:
         return df
-    if isinstance(aa_restrict, str):
-        aa_restrict = aa_restrict.split(",")
-    # Drop duplicates (keeping order) so counts line up with tokens.
-    keep = list(dict.fromkeys(t.strip() for t in aa_restrict if t.strip()))
-    if not keep:
-        raise ValueError("aa_restrict must name at least one token")
+    keep = _parse_aa_restrict(aa_restrict)
     token = pl.col(Constants.ground_truth_tokens)
     base = token.str.extract(_BASE_RESIDUE_PATTERN, 1)
     hits = {
@@ -1276,6 +1297,8 @@ def get_prec_cov_df(
 
     if not aa_level and aa_restrict is not None:
         raise ValueError("aa_restrict requires aa_level=True")
+    if aa_restrict is not None:
+        _parse_aa_restrict(aa_restrict)  # Fail before the slow matching step.
 
     pc_df = load_ground_truth_df(ground_truth_df, mgf_df, mztab_df)
 

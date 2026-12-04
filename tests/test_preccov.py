@@ -482,15 +482,11 @@ def test_restrict_aa_positions_modified_token_is_exact(modified_df):
     assert result[Constants.ground_truth_tokens].to_list() == ["M[Oxidation]"]
 
 
-def test_restrict_aa_positions_duplicate_tokens(modified_df, caplog):
-    # A repeated token must not shift the per-token counts: "L,L,I" warns
-    # only about I.
-    with caplog.at_level(logging.WARNING):
-        result = restrict_aa_positions(modified_df, "L,L,I")
-    assert result[Constants.ground_truth_tokens].to_list() == ["L", "[Acetyl]-L"]
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "'I'" in warnings[0]
+def test_restrict_aa_positions_duplicate_token_raises(modified_df):
+    with pytest.raises(ValueError, match="more than once"):
+        restrict_aa_positions(modified_df, "L,L,I")
+    with pytest.raises(ValueError, match="more than once"):
+        restrict_aa_positions(modified_df, ["M", " M"])
 
 
 def test_restrict_aa_positions_warns_for_absent_token(modified_df, caplog):
@@ -873,3 +869,10 @@ def test_get_prec_cov_df_penalizes_skipped_spectra_by_default():
     aa = get_prec_cov_df(ground_truth_df=df, aa_level=True)
     assert aa.height == 7
     assert aa[Constants.aa_scores_column].to_list()[4:] == [-1.0] * 3
+
+
+def test_get_prec_cov_df_rejects_duplicate_aa_restrict_before_loading():
+    # The check runs before any data is loaded (none is given here), so a
+    # typo stops the run at once rather than after residue matching.
+    with pytest.raises(ValueError, match="more than once"):
+        get_prec_cov_df(aa_level=True, aa_restrict="I,L,I")
