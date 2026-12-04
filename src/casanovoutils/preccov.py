@@ -1138,7 +1138,8 @@ def restrict_aa_positions(
         return df
     if isinstance(aa_restrict, str):
         aa_restrict = aa_restrict.split(",")
-    keep = [t.strip() for t in aa_restrict if t.strip()]
+    # Drop duplicates (keeping order) so counts line up with tokens.
+    keep = list(dict.fromkeys(t.strip() for t in aa_restrict if t.strip()))
     if not keep:
         raise ValueError("aa_restrict must name at least one token")
     token = pl.col(Constants.ground_truth_tokens)

@@ -482,6 +482,17 @@ def test_restrict_aa_positions_modified_token_is_exact(modified_df):
     assert result[Constants.ground_truth_tokens].to_list() == ["M[Oxidation]"]
 
 
+def test_restrict_aa_positions_duplicate_tokens(modified_df, caplog):
+    # A repeated token must not shift the per-token counts: "L,L,I" warns
+    # only about I.
+    with caplog.at_level(logging.WARNING):
+        result = restrict_aa_positions(modified_df, "L,L,I")
+    assert result[Constants.ground_truth_tokens].to_list() == ["L", "[Acetyl]-L"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "'I'" in warnings[0]
+
+
 def test_restrict_aa_positions_warns_for_absent_token(modified_df, caplog):
     # With I converted to L before the filter, "I" matches nothing.
     with caplog.at_level(logging.WARNING):
