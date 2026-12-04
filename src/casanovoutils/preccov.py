@@ -999,8 +999,9 @@ def handle_skipped_spectra(
     """
     Drop or keep ground truth spectra that have no prediction.
 
-    A spectrum has no prediction when its predicted sequence is null, i.e.
-    it has no row in the mzTab file (Casanovo skipped it).
+    A spectrum has no prediction when its predicted sequence is null (it
+    has no row in the mzTab file: Casanovo skipped it) or empty (as after
+    :func:`fill_null_columns`).
 
     Parameters
     ----------
@@ -1018,7 +1019,8 @@ def handle_skipped_spectra(
     pl.DataFrame
         The DataFrame, with skipped spectra dropped unless ``penalize``.
     """
-    n_skipped = df[pred_col].null_count()
+    has_prediction = pl.col(pred_col).fill_null("") != ""
+    n_skipped = len(df) - df.select(has_prediction.sum()).item()
     if penalize:
         logging.info(
             "Spectra with no prediction: %d of %d, kept with score -1",
@@ -1027,7 +1029,7 @@ def handle_skipped_spectra(
         )
         return df
     logging.info("Spectra with no prediction: %d of %d, dropped", n_skipped, len(df))
-    return df.filter(pl.col(pred_col).is_not_null())
+    return df.filter(has_prediction)
 
 
 def tokenize_and_parse_scores(

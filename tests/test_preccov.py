@@ -565,6 +565,15 @@ def test_handle_skipped_spectra_penalize_keeps_with_min_score(nullable_df, pred_
     assert result[Constants.pep_score_column].to_list() == [-1.0, 0.95]
 
 
+def test_handle_skipped_spectra_drops_empty_prediction(nullable_df, pred_col):
+    # A DataFrame already passed through fill_null_columns has "" instead of
+    # null for a skipped spectrum; it must be dropped too.
+    filled = fill_null_columns(nullable_df, pred_col)
+    assert filled[pred_col].to_list() == ["", "PEPTIDE"]
+    result = handle_skipped_spectra(filled, pred_col, False)
+    assert result[pred_col].to_list() == ["PEPTIDE"]
+
+
 # ── _match_residues (prefix/suffix mass matching) ─────────────────────────────
 
 AA = {
