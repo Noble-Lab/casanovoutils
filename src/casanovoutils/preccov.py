@@ -583,12 +583,15 @@ def _match_residues(
        there is no such residue, matching is done.
     3. The suffix pass walks from the C-terminus over the ground truth
        residues from ``k`` on and the predicted residues after the one paired
-       with residue ``k - 1``. Its pairs replace the prefix pass's for
-       residues from ``k`` on.
-    4. Residue ``k`` itself, if the suffix pass leaves it unpaired, keeps its
-       prefix pair unless the suffix pass used that predicted residue.
+       with residue ``k - 1``.
+    4. Each ground truth residue from ``k`` on takes, in this order of
+       preference, a correct prefix pair, a correct suffix pair, an
+       incorrect suffix pair, or an incorrect prefix pair, skipping any
+       predicted residue already taken. So a residue counts as correct if
+       either pass pairs it correctly, as in Casanovo (e.g. after a
+       compensating substitution the prefix pass falls back into step).
 
-    Each predicted residue is therefore paired with at most one ground truth
+    Each predicted residue is paired with at most one ground truth
     residue. Unlike Casanovo, which compares masses *including* the current
     residues, a substituted residue of a different mass is still paired (and
     incorrect), so it keeps the predicted residue's score.
@@ -650,10 +653,25 @@ def _match_residues(
             gt_mass,
             cum_mass_threshold,
         )
-        for j, i in suffix.items():
-            paired[j] = i
-        if paired[k] is None and k in prefix and prefix[k] not in suffix.values():
-            paired[k] = prefix[k]
+        used = set(paired[:k])
+
+        def assign(j: int, i: Optional[int]) -> None:
+            if i is not None and paired[j] is None and i not in used:
+                paired[j] = i
+                used.add(i)
+
+        rest = range(k, n_gt)
+        # Correct pairs first, prefix before suffix; then incorrect ones,
+        # suffix before prefix. A predicted residue is used at most once.
+        for j in rest:
+            if j in prefix and is_match(prefix[j], j):
+                assign(j, prefix[j])
+        for j in rest:
+            if j in suffix and is_match(suffix[j], j):
+                assign(j, suffix[j])
+        for j in rest:
+            assign(j, suffix.get(j))
+            assign(j, prefix.get(j))
 
     correct = np.array(
         [i is not None and is_match(i, j) for j, i in enumerate(paired)], dtype=bool

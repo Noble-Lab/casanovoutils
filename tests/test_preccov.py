@@ -676,6 +676,16 @@ def test_match_residues_suffix_pass_starts_after_prefix_match():
     assert len({i for i in paired if i is not None}) == 4
 
 
+def test_match_residues_keeps_correct_prefix_pairs_after_first_error():
+    # Reference AGGSDE, prediction ANSDEW (N for GG, extra W). The prefix
+    # pass falls back into step after N and pairs S, D, E correctly; the
+    # suffix pass pairs E with W and never realigns. S, D, E must keep their
+    # correct prefix pairs (reported in review of #57).
+    correct, paired = _match_residues(list("ANSDEW"), list("AGGSDE"), AA, 0.5, 0)
+    assert correct.tolist() == [True, False, False, True, True, True]
+    assert paired == [0, 1, None, 2, 3, 4]
+
+
 def test_match_residues_empty_prediction():
     correct, paired = _match_residues([], list("TAK"), AA, 0.5, 0)
     assert correct.tolist() == [False, False, False]
