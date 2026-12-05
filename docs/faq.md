@@ -2,14 +2,17 @@
 
 ## General
 
-**What is the AUPC?**
+**What is the average precision?**
 
-The AUPC (Area Under the Precision–Coverage curve) is a single-number summary
-of a model's precision–coverage trade-off. It is computed as the area under
-the curve obtained by sorting predictions from highest to lowest confidence and
-computing the running precision and coverage at each threshold. A perfect model
-has an AUPC of 1.0; a random model will have an AUPC approximately equal to
-the fraction of correct predictions.
+The average precision (AP), also called the AUPC (Area Under the
+Precision–Coverage curve), is a single-number summary of a model's
+precision–coverage trade-off. Predictions are sorted from highest to lowest
+confidence, the running precision is computed at each rank, and the AP is the
+mean of these precision values over all ranks (`preccov.average_precision`).
+Because coverage advances by the same step at every rank, this mean is the
+area under the precision–coverage curve. A perfect model has an AP of 1.0; a
+model whose scores carry no information has an AP approximately equal to the
+fraction of correct predictions.
 
 **What is a precision–coverage curve?**
 
@@ -48,7 +51,11 @@ uv pip install casanovoutils
 
 **Are isoleucine (I) and leucine (L) treated as the same amino acid?**
 
-By default, yes. Pass `--noreplace_i_l` to require an exact match.
+By default, yes (`--replace_isoleucine_with_leucine True`). To evaluate them
+as distinct, pass both `--replace_isoleucine_with_leucine False` and
+`--ind_mass_threshold 0`. The first keeps I and L as separate tokens; the
+second is needed because I and L have the same mass, so with the default
+threshold of 0.1 Da they would still match.
 
 **What happens to spectra that are missing from the mzTab output?**
 

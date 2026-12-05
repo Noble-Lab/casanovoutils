@@ -9,6 +9,7 @@ from casanovoutils.denovoutils import (
     get_mztab_df,
     process_spectrum,
     read_dataframe,
+    tokenize_helper,
     write_dataframe,
 )
 
@@ -284,3 +285,21 @@ def test_get_mgf_psms_df_columns_have_mgf_prefix(tmp_path):
 
     result = get_mgf_psms_df(mgf_path)
     assert all(c.startswith("mgf_") for c in result.columns)
+
+
+class _RejectEmptyTokenizer:
+    """Stands in for pyteomics 5, which cannot parse an empty sequence."""
+
+    def split(self, seq):
+        if not seq:
+            raise ValueError(
+                "A ProForma peptidoform must contain at least one amino acid"
+            )
+        return list(seq)
+
+
+def test_tokenize_helper_empty_sequence_returns_empty_list():
+    # A spectrum Casanovo skipped has an empty prediction; it must not reach
+    # the tokenizer.
+    assert tokenize_helper("", _RejectEmptyTokenizer()) == []
+    assert tokenize_helper("PEK", _RejectEmptyTokenizer()) == ["P", "E", "K"]
