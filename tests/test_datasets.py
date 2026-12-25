@@ -1518,5 +1518,7 @@ def test_strip_mods_nested_brackets():
     assert _strip_mods("PEPTIDE-[Cation:Ca[II]]") == "PEPTIDE"
     assert _strip_mods("[Cation:Ca[II]]-PEPTIDE") == "PEPTIDE"
     assert _strip_mods("PEPTIDE[Cation:Ca[II]]K") == "PEPTIDEK"
+    # The crosslinker titles nest too, and are the larger family.
+    assert _strip_mods("PEPTIDEK[Xlink:DSSO[158]]") == "PEPTIDEK"
     # Labels without nesting are unchanged.
     assert _strip_mods("[Acetyl]-AC[Carbamidomethyl]GK") == "ACGK"

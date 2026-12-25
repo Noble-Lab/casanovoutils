@@ -35,6 +35,8 @@ def test_extract_cterm_token_nested_brackets():
     assert _extract_cterm_token("PEPTIDE-[Cation:Ca[II]]") == "E"
     # A nested label earlier in the sequence does not confuse the search.
     assert _extract_cterm_token("PEPTIDE[Cation:Ca[II]]K") == "K"
+    # The crosslinker titles nest too, and are the larger family.
+    assert _extract_cterm_token("PEPTIDEK[Xlink:DSSO[158]]") == "K[Xlink:DSSO[158]]"
 
 
 def test_count_charge_states_mixed():
