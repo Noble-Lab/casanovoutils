@@ -24,9 +24,14 @@ import pyteomics.mgf
 import tqdm
 
 from . import configure_logging
+from .proforma import BRACKET
 from .types import Commands, PyteomicsSpectrum
 
 SpectraInput = PathLike | Iterable[PathLike] | Iterable[PyteomicsSpectrum]
+
+# A bracketed ProForma modification label, with an optional leading or
+# trailing dash for the terminal forms.
+_MOD_RE = re.compile(rf"-?{BRACKET}-?")
 
 
 def iter_spectra(
@@ -423,7 +428,7 @@ def _group_key(spectrum, precursor=False, ignore_mods=False):
     """
     seq = spectrum["params"]["seq"]
     if ignore_mods:
-        seq = re.sub(r"\[.*?\]", "", seq).strip("-")
+        seq = _MOD_RE.sub("", seq).strip("-")
     if precursor:
         charge = spectrum["params"].get("charge", "")
         # pyteomics returns ChargeList (a list subclass) for the charge field,

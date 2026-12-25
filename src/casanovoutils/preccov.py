@@ -40,6 +40,7 @@ from .denovoutils import (
     tokenize_sequences,
     write_dataframe,
 )
+from .proforma import BRACKET
 from .residues import get_residues
 from .types import Commands
 
@@ -1100,7 +1101,7 @@ def tokenize_and_parse_scores(
 
 # Leading N-terminal modification(s) ("[Acetyl]-") then the residue letter;
 # anything after the letter (e.g. "[Oxidation]") is its modification.
-_BASE_RESIDUE_PATTERN = r"^(?:\[[^\]]*\]-?)*([A-Za-z])"
+_BASE_RESIDUE_PATTERN = rf"^(?:{BRACKET}-?)*([A-Za-z])"
 
 
 def _parse_aa_restrict(

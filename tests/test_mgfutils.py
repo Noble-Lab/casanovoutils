@@ -4,6 +4,7 @@ import pytest
 import pyteomics.mgf
 
 from casanovoutils.mgfutils import (
+    _group_key,
     downsample_spectra,
     get_pep_dict_mgf,
     iter_spectra,
@@ -519,3 +520,17 @@ def test_ds_proportion_out_of_range_raises(tmp_path):
         downsample_spectra(
             inp, tmp_path / "out.mgf", downsample_type="proportion", downsample_rate=1.5
         )
+
+
+def test_group_key_ignore_mods_nested_brackets():
+    """A Unimod name may contain brackets, e.g. "Cation:Ca[II]" (#55)."""
+
+    def key(seq):
+        return _group_key({"params": {"seq": seq}}, ignore_mods=True)
+
+    # Every position of the nested label gives the same bare sequence.
+    assert key("PEPTIDE[Cation:Ca[II]]") == "PEPTIDE"
+    assert key("PEPTIDE-[Cation:Ca[II]]") == "PEPTIDE"
+    assert key("[Cation:Ca[II]]-PEPTIDE") == "PEPTIDE"
+    # So a nested label groups with the unmodified peptide, as a plain one does.
+    assert key("PEPTIDE[Cation:Ca[II]]") == key("PEPTIDE[Oxidation]")
