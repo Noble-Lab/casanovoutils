@@ -27,6 +27,16 @@ def _spectrum(charge):
     return {"params": {"charge": [charge]}}
 
 
+def test_extract_cterm_token_nested_brackets():
+    """A Unimod name may contain brackets, e.g. "Cation:Ca[II]" (#55)."""
+    # Attached to the last residue, the whole token is kept.
+    assert _extract_cterm_token("PEPTIDE[Cation:Ca[II]]") == "E[Cation:Ca[II]]"
+    # As a C-terminal sequence tag, it is stripped like any other tag.
+    assert _extract_cterm_token("PEPTIDE-[Cation:Ca[II]]") == "E"
+    # A nested label earlier in the sequence does not confuse the search.
+    assert _extract_cterm_token("PEPTIDE[Cation:Ca[II]]K") == "K"
+
+
 def test_count_charge_states_mixed():
     """Multiple spectra with mixed charges produce correct counts."""
     spectra = [_spectrum(2), _spectrum(3), _spectrum(2), _spectrum(4), _spectrum(3)]

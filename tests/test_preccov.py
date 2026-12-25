@@ -1,4 +1,5 @@
 import logging
+
 import numpy as np
 import polars as pl
 import polars.testing
@@ -423,6 +424,28 @@ def exploded_df():
             Constants.aa_scores_column: [0.9, 0.5, -1.0, 0.7, 0.6],
         }
     )
+
+
+def test_restrict_aa_positions_nested_brackets():
+    """A Unimod name may contain brackets, e.g. "Cation:Ca[II]" (#55)."""
+    df = pl.DataFrame(
+        {
+            Constants.ground_truth_tokens: [
+                "[Cation:Ca[II]]-P",
+                "[Acetyl]-P",
+                "K",
+            ],
+            Constants.predicted_tokens: ["P", "P", "K"],
+            Constants.aa_scores_column: [0.9, 0.5, 0.7],
+        }
+    )
+    # A fused N-terminal modification keeps the residue it is fused to,
+    # whether or not its label contains brackets.
+    result = restrict_aa_positions(df, "P")
+    assert result[Constants.ground_truth_tokens].to_list() == [
+        "[Cation:Ca[II]]-P",
+        "[Acetyl]-P",
+    ]
 
 
 def test_restrict_aa_positions_list(exploded_df):

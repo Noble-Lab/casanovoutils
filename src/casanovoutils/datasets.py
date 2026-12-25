@@ -15,6 +15,7 @@ import tqdm
 from . import configure_logging
 from .filter_spectra import load_config, make_tokenizer, parse_charge
 from .mskb2proforma import convert as _mskb2proforma_convert
+from .proforma import BRACKET
 from .types import Commands
 
 # Number of spectra to buffer per output file before flushing to disk.
@@ -22,7 +23,7 @@ _WRITE_BUFFER_SIZE = 1000
 
 # Matches a bracket-enclosed modification token with an optional leading or
 # trailing dash (N-terminal: "[Acetyl]-"; C-terminal: "-[Amidated]").
-_MOD_RE = re.compile(r"-?\[[^\]]*\]-?")
+_MOD_RE = re.compile(rf"-?{BRACKET}-?")
 
 # Matches MassIVE-KB PTM notation: a sign+mass shift (integer or decimal) at
 # the start of a sequence (N-terminal) or immediately after a residue letter.

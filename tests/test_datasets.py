@@ -4,7 +4,7 @@ import numpy as np
 import pyteomics.mgf
 import pytest
 
-from casanovoutils.datasets import create_datasets
+from casanovoutils.datasets import _strip_mods, create_datasets
 
 
 def _write_mgf(path, spectra):
@@ -1510,3 +1510,13 @@ class TestCasanovoConfigFilter:
             for split in ("train", "val", "test")
         )
         assert total == len(_VALID_SEQS)
+
+
+def test_strip_mods_nested_brackets():
+    """A Unimod name may contain brackets, e.g. "Cation:Ca[II]" (#55)."""
+    assert _strip_mods("PEPTIDE[Cation:Ca[II]]") == "PEPTIDE"
+    assert _strip_mods("PEPTIDE-[Cation:Ca[II]]") == "PEPTIDE"
+    assert _strip_mods("[Cation:Ca[II]]-PEPTIDE") == "PEPTIDE"
+    assert _strip_mods("PEPTIDE[Cation:Ca[II]]K") == "PEPTIDEK"
+    # Labels without nesting are unchanged.
+    assert _strip_mods("[Acetyl]-AC[Carbamidomethyl]GK") == "ACGK"

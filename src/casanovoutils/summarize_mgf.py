@@ -65,6 +65,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .denovoutils import get_mgf_psms_df, process_spectrum
+from .proforma import BRACKET
 
 try:
     from lark.exceptions import LarkError
@@ -201,12 +202,12 @@ def _median_from_bins(bin_counts: np.ndarray, bin_edges: np.ndarray) -> float:
 # ---------------------------------------------------------------------------
 
 # Matches a trailing ProForma C-terminal sequence tag, e.g. "-[Amidated]".
-_CTERM_TAG_RE = re.compile(r"-\[[^\]]*\]$")
+_CTERM_TAG_RE = re.compile(rf"-{BRACKET}$")
 
 # Matches the last residue token in a ProForma sequence: an uppercase letter
 # optionally followed by one or more bracketed modification labels,
 # e.g. "K", "K[+229.163]", "K[Acetyl][+229.163]".
-_LAST_RESIDUE_RE = re.compile(r"([A-Z](?:\[[^\]]*\])*)$")
+_LAST_RESIDUE_RE = re.compile(rf"([A-Z](?:{BRACKET})*)$")
 
 
 def _extract_cterm_token(seq: str) -> str | None:
