@@ -34,6 +34,7 @@ casanovoutils
 ├── datasets        — Create train/val/test splits from MGF files
 ├── graphloss       — Plot Casanovo training/validation loss curves
 ├── residues        — Residue mass table utilities
+├── select_psms     — Sample PSMs per precursor across experiments and runs
 └── visualize_errors — Mirror plots of top-k incorrectly predicted spectra
 ```
 
@@ -517,6 +518,66 @@ back to other tools via `--residues_path`.
 
 ```bash
 casanovoutils residues my_residues.yaml
+```
+
+---
+
+## `casanovoutils select_psms`
+
+Reduce PSM redundancy by sampling a limited number of PSMs per precursor.
+
+A precursor is a peptide sequence, including its modifications, plus a charge
+state. For each precursor, up to `max_psms` PSMs are chosen at random:
+
+1. from different experiments, where possible;
+2. failing that, from different runs within an experiment;
+3. failing that, from different spectra within a run.
+
+Precursors with `max_psms` or fewer PSMs are kept whole. PSMs are not ranked or
+filtered by score or q-value: filter the input beforehand. Spectra without a
+`SEQ=` field or a single `CHARGE=` value are skipped and counted in the log.
+Selected spectra are copied unchanged, in input order; MGF global header lines
+are not preserved.
+
+Without `--manifest`, every file is its own run and step 1 does not apply: the
+PSMs are spread over runs, then over spectra within a run.
+
+| Argument | Type | Default | Description |
+| --- | --- | --- | --- |
+| `*mgf_files` | path(s) | required | Annotated MGF files; omit when using `--manifest` |
+| `--outfile` | path | required | Output MGF file; a log is written next to it, with suffix `.log` |
+| `--manifest` | path | `None` | Tab-separated table naming the experiment of each run (see below); cannot be combined with `mgf_files` |
+| `--max_psms` | int | `3` | Maximum number of PSMs per precursor |
+| `--ignore_mods` | bool | `False` | Treat modified forms of a peptide as the same precursor |
+| `--selected_tsv` | path | `None` | Also write a table of the selected PSMs, in output order: sequence, charge, experiment, run, scan, file and number of PSMs available; the experiment column is empty without `--manifest` |
+| `--random_seed` | int | `42` | Seed for reproducible sampling |
+
+The manifest has a header and one row per MGF file. It is needed only to group
+runs into experiments. Listing a file twice, or a run twice in one experiment,
+is an error.
+
+| Column | Description |
+| --- | --- |
+| `file` | Annotated MGF file, with peptides in `SEQ=` fields; relative paths are relative to the manifest |
+| `experiment` | Name of the experiment the run belongs to |
+| `run` | Optional run name (default: file name without extension) |
+
+**Examples:**
+
+```bash
+# Plain files: spread over runs only
+casanovoutils select_psms a.mgf b.mgf --outfile selected.mgf
+
+# Every MGF file in a directory
+casanovoutils select_psms data/*.mgf --outfile selected.mgf
+
+# With experiments, and a table of what was selected
+casanovoutils select_psms --manifest manifest.tsv --outfile selected.mgf \
+  --selected_tsv selected.tsv
+
+# One PSM per precursor
+casanovoutils select_psms --manifest manifest.tsv --outfile selected.mgf \
+  --max_psms 1
 ```
 
 ---
