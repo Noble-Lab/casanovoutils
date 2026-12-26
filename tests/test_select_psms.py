@@ -241,14 +241,24 @@ def test_never_overwrites_a_hard_linked_input(make_input, tmp_path):
     assert mgf.read_text() == _block()
 
 
-def test_rejects_a_log_that_is_an_input(make_input, tmp_path):
-    """The log takes the output's name with a .log suffix."""
+def test_rejects_an_output_that_is_its_own_log(make_input, tmp_path):
+    """The log takes the output's name with a .log suffix, so a symlink collides."""
     data = make_input({("A", "r1"): [_block()]})
     log = tmp_path / "taken.log"
     log.write_text("keep me\n")
     (tmp_path / "taken.mgf").symlink_to(log)
     with pytest.raises(ValueError, match="same file"):
         select_psms(outfile=tmp_path / "taken.mgf", manifest=data.manifest)
+    assert log.read_text() == "keep me\n"
+
+
+def test_rejects_a_log_that_is_an_input(tmp_path):
+    """An input named like the log the output implies must not be written over."""
+    spectra = tmp_path / "out.log"
+    spectra.write_text(_block())
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(spectra, outfile=tmp_path / "out.mgf")
+    assert spectra.read_text() == _block()
 
 
 def test_never_overwrites_an_input(make_input, tmp_path):
