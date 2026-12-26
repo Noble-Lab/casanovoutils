@@ -4,7 +4,7 @@ Reduce PSM redundancy by sampling a limited number of PSMs per precursor.
 Provides a single ``select_psms`` command that reads annotated MGF files, given
 directly or through a manifest that also names the experiment each run belongs
 to, and randomly selects up to ``max_psms`` PSMs per precursor (peptide plus
-charge), spread over as many experiments, and then runs, as possible.
+charge), spread over as many experiments, and then as many runs, as possible.
 """
 
 import csv
@@ -182,6 +182,13 @@ def sample_psms(
     come first, then new runs, then further spectra of a used run. Ties are
     broken at random: first the experiment, then the run, then the spectrum.
 
+    Comparing the run before the experiment never costs an experiment, since a
+    run of an unused experiment is itself unused and so wins on both counts. It
+    does mean that, once every experiment has been used, a run not yet used is
+    preferred to balancing the experiments: with four PSMs over three runs of
+    one experiment and one run of another, the result is 3 and 1, not 2 and 2,
+    because that draws on four runs rather than three.
+
     Parameters
     ----------
     psms : Iterable[PSM]
@@ -229,6 +236,47 @@ def sample_psms(
     return selected
 
 
+def check_distinct(outputs: list[pathlib.Path], inputs: list[pathlib.Path]) -> None:
+    """
+    Check that no output names an input, or another output.
+
+    Opening an output truncates it, so this must run before any is opened.
+    Paths that exist are compared by file identity, since two names can be
+    hard links to one file and then resolve differently; paths that do not
+    exist yet are compared by their resolved names.
+
+    Parameters
+    ----------
+    outputs : list[pathlib.Path]
+        Files that will be written.
+    inputs : list[pathlib.Path]
+        Files that will be read.
+
+    Raises
+    ------
+    ValueError
+        If two of the paths name the same file.
+    """
+
+    def key(path: pathlib.Path):
+        try:
+            info = path.stat()
+            return (info.st_dev, info.st_ino)
+        except OSError:
+            return path.resolve()
+
+    seen: dict = {}
+    for path in outputs + inputs:
+        other = seen.get(key(path))
+        if other is not None:
+            named = f"{path}" if other == path else f"{path} and {other} are"
+            raise ValueError(
+                f"{named} the same file: the output, log and table files must "
+                "differ from each other and from the input files."
+            )
+        seen[key(path)] = path
+
+
 def select_psms(
     *mgf_files: PathLike,
     outfile: PathLike,
@@ -246,6 +294,11 @@ def select_psms(
     from different experiments, where possible; failing that, from different
     runs within an experiment; failing that, from different spectra within a
     run. Precursors with max_psms or fewer PSMs are kept whole.
+
+    Once every experiment has been drawn from, further PSMs go to runs not yet
+    used, wherever they are, rather than being balanced across experiments. Two
+    PSMs from one experiment but different runs are preferred to two from one
+    run, because runs rank above spectra above.
 
     Without a manifest, every file is its own run and there are no experiments:
     the PSMs are spread over runs, then over spectra within a run.
@@ -293,15 +346,10 @@ def select_psms(
     outputs = [outfile, log_file]
     if selected_tsv is not None:
         outputs.append(pathlib.Path(selected_tsv))
-    resolved = [path.resolve() for path in outputs]
-    inputs = {run.path.resolve() for run in runs}
+    inputs = [run.path for run in runs]
     if manifest is not None:
-        inputs.add(pathlib.Path(manifest).resolve())
-    if len(set(resolved)) < len(resolved) or inputs & set(resolved):
-        raise ValueError(
-            "The output, log and table files must differ from each other and "
-            "from the input files."
-        )
+        inputs.append(pathlib.Path(manifest))
+    check_distinct(outputs, inputs)
 
     file_handler = configure_logging(log_file)
     try:

@@ -1,6 +1,7 @@
 """Tests for casanovoutils.select_psms."""
 
 import csv
+import os
 import pathlib
 import random
 from collections import Counter
@@ -115,6 +116,21 @@ def test_one_unnamed_experiment_still_spreads_over_runs(seed):
     assert {p.run for p in result} == {0, 1, 2}
 
 
+@pytest.mark.parametrize("seed", range(20))
+def test_unused_runs_beat_balancing_the_experiments(seed):
+    """Three runs of A and one of B, cap 4: 3 and 1, using four runs, not three."""
+    result, experiments = _sample([("A", 4)] * 3 + [("B", 4)], 4, seed)
+    assert Counter(experiments) == {"A": 3, "B": 1}
+    assert len({p.run for p in result}) == 4
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_run_priority_never_costs_an_experiment(seed):
+    """B's only run holds one PSM; it is still used before A takes a second."""
+    _, experiments = _sample([("A", 10), ("A", 10), ("B", 1)], 2, seed)
+    assert sorted(experiments) == ["A", "B"]
+
+
 def test_experiments_are_equally_likely():
     counts = Counter(
         _sample([("A", 9)] * 9 + [("B", 1)], 1, seed)[1][0] for seed in range(2000)
@@ -207,12 +223,40 @@ def test_rejects_bad_max_psms(make_input, tmp_path, max_psms):
         )
 
 
+def test_never_overwrites_a_hard_linked_input(make_input, tmp_path):
+    """Two names for one file resolve differently, so compare file identity."""
+    data = make_input({("A", "r1"): [_block()]})
+    mgf = tmp_path / "A_r1.mgf"
+    link = tmp_path / "link.mgf"
+    os.link(mgf, link)
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(outfile=link, manifest=data.manifest)
+    assert mgf.read_text() == _block()
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(
+            outfile=tmp_path / "out.mgf",
+            manifest=data.manifest,
+            selected_tsv=link,
+        )
+    assert mgf.read_text() == _block()
+
+
+def test_rejects_a_log_that_is_an_input(make_input, tmp_path):
+    """The log takes the output's name with a .log suffix."""
+    data = make_input({("A", "r1"): [_block()]})
+    log = tmp_path / "taken.log"
+    log.write_text("keep me\n")
+    (tmp_path / "taken.mgf").symlink_to(log)
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(outfile=tmp_path / "taken.mgf", manifest=data.manifest)
+
+
 def test_never_overwrites_an_input(make_input, tmp_path):
     data = make_input({("A", "r1"): [_block()]})
     mgf = tmp_path / "A_r1.mgf"
-    with pytest.raises(ValueError, match="must differ"):
+    with pytest.raises(ValueError, match="same file"):
         select_psms(outfile=mgf, manifest=data.manifest)
-    with pytest.raises(ValueError, match="must differ"):
+    with pytest.raises(ValueError, match="same file"):
         select_psms(
             outfile=tmp_path / "out.mgf",
             manifest=data.manifest,

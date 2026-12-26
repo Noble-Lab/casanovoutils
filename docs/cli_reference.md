@@ -533,6 +533,11 @@ state. For each precursor, up to `max_psms` PSMs are chosen at random:
 2. failing that, from different runs within an experiment;
 3. failing that, from different spectra within a run.
 
+Once every experiment has been drawn from, further PSMs go to runs not yet
+used, wherever they are, rather than being balanced across experiments: with
+four PSMs over three runs of one experiment and one run of another, the result
+is 3 and 1, not 2 and 2, because that draws on four runs rather than three.
+
 Precursors with `max_psms` or fewer PSMs are kept whole. PSMs are not ranked or
 filtered by score or q-value: filter the input beforehand. Spectra without a
 `SEQ=` field or a single `CHARGE=` value are skipped and counted in the log.
