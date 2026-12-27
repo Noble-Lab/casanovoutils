@@ -9,8 +9,9 @@ fragment-coverage:
         by b- and y-ions (including neutral losses);
       * ion coverage: the proportion of the peptide's theoretical b- and
         y-ions that are matched by a peak. An ion counts as matched if its
-        own peak is present or if one of its neutral loss (or isotope) peaks
-        is, so this measures how much of the fragment ion series is seen.
+        own peak is present or if its water or ammonia loss peak is (isotope
+        peaks of these included), so this measures how much of the fragment
+        ion series is seen. Other neutral losses do not count here.
 
     The peptide annotation is read from the SEQ= field (ProForma notation).
 
@@ -76,6 +77,7 @@ from .denovoutils import get_mgf_psms_df, process_spectrum
 try:
     from lark.exceptions import LarkError
     from pyteomics import mgf, proforma as pyteomics_proforma
+    from spectrum_utils import proforma as su_proforma
     from spectrum_utils.spectrum import MsmsSpectrum
 except ImportError as e:
     print(f"Error: failed to import required packages: {e}", file=sys.stderr)
@@ -611,21 +613,30 @@ def _n_theoretical_by_ions(seq: str, charge: int, max_charge: str) -> int:
     sequence.
     """
     try:
-        parsed_seq, _ = pyteomics_proforma.parse(seq)
+        n_residues = len(pyteomics_proforma.parse(seq)[0])
     except Exception:
-        return 0
-    n_residues = len(parsed_seq)
+        # pyteomics rejects some forms that are annotated, such as modified
+        # ranges. Fall back to the annotation parser, which is much slower.
+        try:
+            n_residues = len(su_proforma.parse(seq)[0].sequence)
+        except Exception:
+            return 0
     if n_residues < 2:
         return 0
     max_ion_charge = charge if max_charge == "max" else max(1, charge - 1)
     return 2 * (n_residues - 1) * max_ion_charge
 
 
+# Neutral losses that count towards ion coverage. The many rarer losses match
+# so many peaks by chance that they would blur right and wrong peptides.
+_ION_COVERAGE_LOSSES = (None, "-H2O", "-NH3")
+
+
 def _count_matched_by_ions(spectrum) -> int:
     """Number of distinct theoretical b/y ions matched by a peak.
 
-    An ion counts as matched if any peak is annotated with it, whether that
-    peak is the ion itself, one of its neutral losses, or one of its isotopes.
+    An ion counts as matched if any peak is annotated with it as the ion
+    itself or as its water or ammonia loss, isotope peaks included.
     Each (ion, fragment charge) pair is counted once however many peaks carry
     it.
     """
@@ -633,7 +644,7 @@ def _count_matched_by_ions(spectrum) -> int:
     for ann in spectrum.annotation:
         for frag in ann.fragment_annotations:
             ion_type = getattr(frag, "ion_type", "")
-            if ion_type[:1] in ("b", "y"):
+            if ion_type[:1] in ("b", "y") and frag.neutral_loss in _ION_COVERAGE_LOSSES:
                 matched.add((ion_type, frag.charge))
     return len(matched)
 
@@ -1270,8 +1281,8 @@ def _build_summary_html(
             "<h3>Proportion of b/y ions matched by a peak</h3>"
             "<p class='note'>Of the peptide's theoretical b and y ions, the"
             " proportion for which a peak was found. An ion counts as matched"
-            " whether the peak is the ion itself, one of its neutral losses, or"
-            " one of its isotopes.</p>"
+            " if the peak is the ion itself or its water or ammonia loss,"
+            " isotopes included.</p>"
             f"{ion_coverage_stats_html}"
             + (_img(ion_coverage_png) if ion_coverage_png else "")
         )

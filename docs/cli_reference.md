@@ -404,9 +404,10 @@ fragment coverage:
 The two answer different questions: a spectrum dominated by one intense,
 correctly matched peak can have high intensity coverage and low ion coverage.
 
-An ion counts as matched if any peak is annotated with it, whether that peak
-is the ion itself, one of its neutral losses, or one of its isotopes; a
-y5 seen only as y5-H2O still counts. Each (ion, fragment charge) pair counts
+An ion counts as matched if a peak is annotated as the ion itself or as its
+water or ammonia loss, isotope peaks included; a y5 seen only as y5-H2O still
+counts. Other neutral losses count towards intensity coverage but not here,
+because they match too many peaks by chance. Each (ion, fragment charge) pair counts
 once however many peaks carry it. The denominator is `2 * (n_residues - 1) *
 k` ions, where *k* is the precursor charge with `--max_charge max`, or the
 precursor charge minus one (at least 1) with `--max_charge 1less`. A
