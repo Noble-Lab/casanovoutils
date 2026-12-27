@@ -324,6 +324,11 @@ Produce a self-contained HTML report for an MGF file covering charge
 distribution, peak counts, peptide lengths, C-terminal amino acid distribution,
 and fragment ion coverage.
 
+The report carries two coverage plots, `fragment_coverage.png` (the proportion
+of peak intensity matched by b/y ions) and `ion_coverage.png` (the proportion
+of theoretical b/y ions matched by a peak); see
+[`fragment-coverage`](#fragment-coverage) for how each is computed.
+
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
 | `mgf_file` | path | required | Input MGF file |
@@ -386,8 +391,27 @@ casanovoutils summarize_mgf charge-distribution input.mgf \
 
 ### `fragment-coverage`
 
-Annotate spectra with b/y ions and report the fraction of total intensity
-covered by matched fragments.
+Annotate spectra with b/y ions and report two complementary measures of
+fragment coverage:
+
+- **Intensity coverage** (`proportion_matched`): the fraction of the
+  spectrum's total peak intensity explained by matched b/y ions. This says
+  how much of what was measured is accounted for.
+- **Ion coverage** (`proportion_ions_matched`): the fraction of the peptide's
+  theoretical b/y ions for which a peak was found. This says how much of the
+  expected fragment ion series was actually seen.
+
+The two answer different questions: a spectrum dominated by one intense,
+correctly matched peak can have high intensity coverage and low ion coverage.
+
+An ion counts as matched if any peak is annotated with it, whether that peak
+is the ion itself, one of its neutral losses, or one of its isotopes; a
+y5 seen only as y5-H2O still counts. Each (ion, fragment charge) pair counts
+once however many peaks carry it. The denominator is `2 * (n_residues - 1) *
+k` ions, where *k* is the precursor charge with `--max_charge max`, or the
+precursor charge minus one (at least 1) with `--max_charge 1less`. A
+single-residue peptide has no fragments, so its `proportion_ions_matched` is
+left empty and it is left out of the ion coverage histogram.
 
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -396,10 +420,15 @@ covered by matched fragments.
 | `--tolerance_unit` | str | `"Da"` | Tolerance unit: `"ppm"` or `"Da"` |
 | `--output_tsv` | path | `"fragment_coverage.tsv"` | Summary TSV |
 | `--output_full_tsv` | path | `"fragment_coverage.full.tsv"` | Per-spectrum TSV |
-| `--output_plot` | path | `"fragment_coverage.png"` | Coverage histogram |
+| `--output_plot` | path | `"fragment_coverage.png"` | Intensity coverage histogram |
+| `--output_ion_plot` | path | `"ion_coverage.png"` | Ion coverage histogram |
 | `--workers` | int | `1` | Parallel worker processes |
 | `--max_charge` | str | `"1less"` | Max fragment charge: `"max"` or `"1less"` |
 | `--neutral_losses` | bool | `True` | Include neutral losses |
+
+The summary TSV holds `scan`, `filename`, `sequence`, `charge`, `n_peaks`,
+`n_matched`, `proportion_matched`, `n_ions_matched`, `n_ions_total` and
+`proportion_ions_matched`.
 
 **Example:**
 

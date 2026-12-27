@@ -5,6 +5,7 @@ import pytest
 
 from casanovoutils.summarize_mgf import (
     _extract_cterm_token,
+    _n_theoretical_by_ions,
     charge_distribution,
     count_charge_states,
     count_cterm_aas,
@@ -436,12 +437,14 @@ def test_fragment_coverage_integration(tmp_path):
     tsv_path = tmp_path / "coverage.tsv"
     full_tsv_path = tmp_path / "coverage.full.tsv"
     png_path = tmp_path / "coverage.png"
+    ion_png_path = tmp_path / "ion_coverage.png"
 
     fragment_coverage(
         str(mgf_path),
         output_tsv=str(tsv_path),
         output_full_tsv=str(full_tsv_path),
         output_plot=str(png_path),
+        output_ion_plot=str(ion_png_path),
     )
 
     # Summary TSV exists and has a row per scored spectrum, sorted by coverage
@@ -457,10 +460,18 @@ def test_fragment_coverage_integration(tmp_path):
     with open(full_tsv_path) as fh:
         full_rows = list(csv.DictReader(fh, delimiter="\t"))
     assert len(full_rows) == 2
-    assert set(full_rows[0].keys()) == {"scan", "peptide", "charge", "coverage"}
+    assert set(full_rows[0].keys()) == {
+        "scan",
+        "peptide",
+        "charge",
+        "coverage",
+        "ion_coverage",
+    }
 
     assert png_path.exists()
     assert png_path.stat().st_size > 0
+    assert ion_png_path.exists()
+    assert ion_png_path.stat().st_size > 0
 
 
 def test_fragment_coverage_skips_missing_charge(tmp_path):
@@ -498,12 +509,14 @@ END IONS
     tsv_path = tmp_path / "coverage.tsv"
     full_tsv_path = tmp_path / "coverage.full.tsv"
     png_path = tmp_path / "coverage.png"
+    ion_png_path = tmp_path / "ion_coverage.png"
 
     fragment_coverage(
         str(mgf_path),
         output_tsv=str(tsv_path),
         output_full_tsv=str(full_tsv_path),
         output_plot=str(png_path),
+        output_ion_plot=str(ion_png_path),
     )
 
     with open(full_tsv_path) as fh:
@@ -524,6 +537,7 @@ def test_fragment_coverage_workers_match(tmp_path):
             output_tsv=str(tmp_path / f"cov{suffix}.tsv"),
             output_full_tsv=str(tmp_path / f"cov_full{suffix}.tsv"),
             output_plot=str(tmp_path / f"cov{suffix}.png"),
+            output_ion_plot=str(tmp_path / f"ion{suffix}.png"),
             workers=workers,
         )
         with open(tmp_path / f"cov_full{suffix}.tsv") as fh:
@@ -534,8 +548,8 @@ def test_fragment_coverage_workers_match(tmp_path):
 
     # Same set of scans and coverages regardless of worker count
     assert {r["scan"] for r in rows1} == {r["scan"] for r in rows2}
-    cov1 = {r["scan"]: r["coverage"] for r in rows1}
-    cov2 = {r["scan"]: r["coverage"] for r in rows2}
+    cov1 = {r["scan"]: (r["coverage"], r["ion_coverage"]) for r in rows1}
+    cov2 = {r["scan"]: (r["coverage"], r["ion_coverage"]) for r in rows2}
     assert cov1 == cov2
 
 
@@ -771,3 +785,179 @@ def test_all_spectra_filtered_exits(tmp_path):
             output_plot=str(tmp_path / "cov.png"),
         )
     assert exc_info.value.code != 0
+
+
+# ---------------------------------------------------------------------------
+# Ion coverage: proportion of theoretical b/y ions matched by a peak
+# ---------------------------------------------------------------------------
+
+
+def _theoretical_by_ions(seq, max_charge):
+    """Return {(ion_type, charge): (mz, neutral_loss)} for a peptide.
+
+    Uses spectrum_utils' own fragment generator, so the test is independent of
+    the formula under test.
+    """
+    from spectrum_utils import proforma as su_proforma
+    from spectrum_utils.fragment_annotation import (
+        NEUTRAL_LOSS,
+        get_theoretical_fragments,
+    )
+
+    proteoform = su_proforma.parse(seq)[0]
+    fragments = {}
+    for annotation, mz in get_theoretical_fragments(
+        proteoform,
+        ion_types="by",
+        max_isotope=0,
+        max_charge=max_charge,
+        neutral_losses=NEUTRAL_LOSS,
+    ):
+        fragments[(annotation.ion_type, annotation.charge, annotation.neutral_loss)] = (
+            mz
+        )
+    return fragments
+
+
+def _mgf_with_peaks(seq, charge, mzs):
+    """An annotated MGF holding one spectrum with the given peaks."""
+    peaks = "\n".join(f"{mz:.5f} 100.0" for mz in mzs)
+    return (
+        "BEGIN IONS\n"
+        "TITLE=spec\n"
+        "PEPMASS=500.0 100.0\n"
+        f"CHARGE={charge}+\n"
+        f"SEQ={seq}\n"
+        f"{peaks}\n"
+        "END IONS\n"
+    )
+
+
+def _coverage_row(tmp_path, mgf_text, **kwargs):
+    """Run fragment_coverage over one MGF and return its single TSV row."""
+    mgf_path = tmp_path / "in.mgf"
+    mgf_path.write_text(mgf_text)
+    tsv_path = tmp_path / "cov.tsv"
+    fragment_coverage(
+        str(mgf_path),
+        output_tsv=str(tsv_path),
+        output_full_tsv=str(tmp_path / "cov.full.tsv"),
+        output_plot=str(tmp_path / "cov.png"),
+        output_ion_plot=str(tmp_path / "ion.png"),
+        **kwargs,
+    )
+    with open(tsv_path) as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_n_theoretical_by_ions_matches_spectrum_utils():
+    """The ion count formula agrees with spectrum_utils' fragment generator."""
+    for seq, charge in [
+        ("PEPTIDEK", 2),
+        ("PEPTIDEK", 3),
+        ("AC[+57.021]DEFGHIK", 3),
+        ("PEPM[Oxidation]TIDEKR", 4),
+    ]:
+        for max_charge, n_charges in [("1less", max(1, charge - 1)), ("max", charge)]:
+            expected = len(
+                {
+                    (ion_type, frag_charge)
+                    for ion_type, frag_charge, _ in _theoretical_by_ions(seq, n_charges)
+                }
+            )
+            assert _n_theoretical_by_ions(seq, charge, max_charge) == expected
+
+
+def test_n_theoretical_by_ions_handles_degenerate_sequences():
+    """A single residue has no fragments, and bad ProForma counts as none."""
+    assert _n_theoretical_by_ions("K", 2, "1less") == 0
+    assert _n_theoretical_by_ions("PEPM+15.995TIDEK", 2, "1less") == 0
+
+
+def test_ion_coverage_counts_every_theoretical_ion(tmp_path):
+    """A spectrum holding every b/y ion has an ion coverage of 1."""
+    seq, charge = "PEPTIDEK", 2
+    ions = _theoretical_by_ions(seq, 1)
+    mzs = [mz for (_, _, loss), mz in ions.items() if loss is None]
+    row = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, mzs))
+    n_total = _n_theoretical_by_ions(seq, charge, "1less")
+    assert int(row["n_ions_total"]) == n_total == 14
+    assert int(row["n_ions_matched"]) == n_total
+    assert float(row["proportion_ions_matched"]) == pytest.approx(1.0)
+
+
+def test_ion_coverage_is_the_matched_fraction(tmp_path):
+    """Half the b/y ions present gives an ion coverage of one half."""
+    seq, charge = "PEPTIDEK", 2
+    ions = _theoretical_by_ions(seq, 1)
+    mzs = sorted(mz for (_, _, loss), mz in ions.items() if loss is None)[:7]
+    row = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, mzs))
+    assert int(row["n_ions_matched"]) == 7
+    assert int(row["n_ions_total"]) == 14
+    assert float(row["proportion_ions_matched"]) == pytest.approx(0.5)
+
+
+def test_a_neutral_loss_peak_counts_its_ion_as_matched(tmp_path):
+    """An ion seen only as a neutral loss peak still counts as matched."""
+    seq, charge = "PEPTIDEK", 2
+    ions = _theoretical_by_ions(seq, 1)
+    loss_mz = ions[("y3", 1, "-H2O")]
+    # The bare y3 peak is absent: only its water loss is in the spectrum.
+    assert abs(loss_mz - ions[("y3", 1, None)]) > 1.0
+    row = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, [loss_mz]))
+    assert int(row["n_ions_matched"]) == 1
+
+    # With neutral losses switched off, that peak matches nothing.
+    row = _coverage_row(
+        tmp_path, _mgf_with_peaks(seq, charge, [loss_mz]), neutral_losses=False
+    )
+    assert int(row["n_ions_matched"]) == 0
+
+
+def test_an_ion_is_counted_once_however_many_peaks_match_it(tmp_path):
+    """Several peaks within tolerance of one ion count as a single ion."""
+    seq, charge = "PEPTIDEK", 2
+    y3 = _theoretical_by_ions(seq, 1)[("y3", 1, None)]
+    row = _coverage_row(
+        tmp_path, _mgf_with_peaks(seq, charge, [y3 - 0.01, y3, y3 + 0.01])
+    )
+    assert int(row["n_ions_matched"]) == 1
+
+
+def test_max_charge_widens_the_set_of_theoretical_ions(tmp_path):
+    """max_charge='max' adds the precursor-charge fragments to the denominator."""
+    seq, charge = "PEPTIDEK", 3
+    ions = _theoretical_by_ions(seq, 2)
+    mzs = [mz for (_, frag_charge, loss), mz in ions.items() if loss is None]
+    row_1less = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, mzs))
+    row_max = _coverage_row(
+        tmp_path, _mgf_with_peaks(seq, charge, mzs), max_charge="max"
+    )
+    assert int(row_1less["n_ions_total"]) == 28
+    assert int(row_max["n_ions_total"]) == 42
+    assert float(row_1less["proportion_ions_matched"]) > float(
+        row_max["proportion_ions_matched"]
+    )
+
+
+def test_summarize_writes_the_ion_coverage_plot(tmp_path):
+    """summarize_mgf writes ion_coverage.png and the new TSV columns."""
+    mgf_path = tmp_path / "test.mgf"
+    mgf_path.write_text(SMALL_MGF_ANNOTATED)
+    out_dir = tmp_path / "summary"
+
+    summarize_mgf(str(mgf_path), output_root=str(out_dir))
+
+    assert (out_dir / "ion_coverage.png").exists()
+    assert (out_dir / "ion_coverage.png").stat().st_size > 0
+    with open(out_dir / "fragment_coverage.tsv") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    assert rows
+    for row in rows:
+        assert 0 <= int(row["n_ions_matched"]) <= int(row["n_ions_total"])
+        assert 0.0 <= float(row["proportion_ions_matched"]) <= 1.0
+    html = (out_dir / "summary.html").read_text()
+    assert "Proportion of b/y ions matched by a peak" in html
+    assert "ion_coverage.png" in html
