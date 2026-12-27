@@ -4,6 +4,9 @@
 
 ### Added
 
+- `casanovoutils select_psms`: reduce PSM redundancy by randomly sampling up to
+  `--max_psms` PSMs per precursor, spread over runs and, with `--manifest`,
+  over experiments.
 - `casanovoutils plot spectrum` / `casanovoutils plot mirror`: plot an
   annotated spectrum, or a mirror plot of a predicted versus ground-truth
   annotation, from a Casanovo mzTab result and its peak file.

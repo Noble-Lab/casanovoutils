@@ -12,6 +12,9 @@ state-of-the-art de novo peptide sequencing tool, and works directly with
   purge near-duplicate peaks, either as individual steps or chained together
   via the `casanovoutils mgfutils pipeline` command.
 
+- **Redundancy reduction** — sample a limited number of PSMs per precursor,
+  spread over runs and experiments, via `casanovoutils select_psms`.
+
 - **mzML sampling** — stream-sample a proportion of spectra from mzML files
   in a single pass using per-buffer random sampling, writing output as MGF
   via `casanovoutils mzmlutils`.
@@ -39,6 +42,7 @@ faq
 
 api/mgfutils
 api/mzmlutils
+api/select_psms
 api/denovoutils
 api/preccov
 api/residues
