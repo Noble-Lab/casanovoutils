@@ -586,7 +586,11 @@ lysine, and `N`, `Deamidated`, `D` with an empty last column writes a
 deamidated asparagine as aspartate. Each row is applied once, so give the final
 form: a row whose target is itself rewritten is an error. Sequences that are
 not plain ProForma (for instance, with modified ranges or labile modifications)
-are left as they are, and counted in the log.
+are left as they are, and counted in the log; so are sequences in which one
+residue carries two modifications that each turn it into a different residue.
+A modification that stays on a residue that has changed is rewritten by the
+row for the new residue. Modification names cannot contain brackets or control
+characters.
 
 **Examples:**
 

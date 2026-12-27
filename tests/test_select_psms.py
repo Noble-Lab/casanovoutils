@@ -578,3 +578,61 @@ def test_never_overwrites_the_ptm_map(make_input, tmp_path):
     with pytest.raises(ValueError, match="same file"):
         select_psms(outfile=path, manifest=data.manifest, ptm_map=path)
     assert path.read_text() == PTM_MAP
+
+
+def _map_text(*rows):
+    header = "site\tmodification\tbecomes_site\tbecomes_modification\n"
+    return header + "".join("\t".join(row) + "\n" for row in rows)
+
+
+@pytest.mark.parametrize("target", ["[Dimethyl]", "Dimethyl]", '"a\nb"', '"a\rb"'])
+def test_ptm_map_rejects_modification_text_that_would_break_seq(tmp_path, target):
+    text = _map_text(("K", "Ethyl", "K", target))
+    with pytest.raises(ValueError, match="bracket or a control character"):
+        read_ptm_map(_ptm_map(tmp_path, text))
+
+
+def test_retained_modifications_follow_a_residue_that_changes(tmp_path):
+    """N[Deamidated][Ethyl] is D[Ethyl], which then merges like any other D[Ethyl]."""
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "Deamidated", "D", ""), ("D", "Ethyl", "D", "Dimethyl")),
+        )
+    )
+    assert convert_ptms("PEPN[Deamidated][Ethyl]K", ptm_map) == "PEPD[Dimethyl]K"
+    assert convert_ptms("PEPD[Ethyl]K", ptm_map) == "PEPD[Dimethyl]K"
+
+
+def test_two_residue_changes_on_one_residue_are_not_guessed(tmp_path):
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "+0.984016", "D", ""), ("N", "+14.01565", "Q", "")),
+        )
+    )
+    assert convert_ptms("PEN[+0.984016][+14.01565]K", ptm_map) is None
+    assert convert_ptms("PEN[+14.01565][+0.984016]K", ptm_map) is None
+    assert convert_ptms("PEN[+0.984016]K", ptm_map) == "PEDK"
+
+
+def test_an_ambiguous_sequence_is_left_alone_and_counted(make_input, tmp_path, caplog):
+    seq = "PEN[+0.984016][+14.01565]K"
+    ptm_map = _ptm_map(
+        tmp_path, _map_text(("N", "+0.984016", "D", ""), ("N", "+14.01565", "Q", ""))
+    )
+    data = make_input({("A", "r1"): [_block(seq=seq)]})
+    text, rows = _run(data, ptm_map=ptm_map)
+    assert rows[0]["sequence"] == seq and text == _block(seq=seq)
+    assert "Left 1 sequences as they are" in caplog.text
+
+
+def test_a_map_without_rows_still_reports_and_adds_the_column(
+    make_input, tmp_path, caplog
+):
+    caplog.set_level("INFO")
+    data = make_input({("A", "r1"): [_block(seq="PEP(TI)[Phospho]DE"), _block(scan=2)]})
+    _, rows = _run(data, ptm_map=_ptm_map(tmp_path, _map_text()))
+    assert all(r["original_sequence"] == r["sequence"] for r in rows)
+    assert "Rewrote the modifications of 0 of 2 PSMs" in caplog.text
+    assert "Left 1 sequences as they are" in caplog.text

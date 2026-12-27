@@ -32,9 +32,11 @@ _CHARGE_RE = re.compile(r"\+?(\d+)\+?")
 # C-terminal modifications. Anything else (ranges, labile or global modifications) is
 # not rewritten.
 _PLAIN_PROFORMA_RE = re.compile(
-    r"(?:\[[^\[\]]*\]-)*(?:[A-Z](?:\[[^\[\]]*\])*)+(?:-\[[^\[\]]*\])*"
+    r"(?:(?:\[[^\[\]]*\])+-)?(?:[A-Z](?:\[[^\[\]]*\])*)+(?:-(?:\[[^\[\]]*\])+)?"
 )
-_TOKEN_RE = re.compile(r"\[([^\[\]]*)\]-|-\[([^\[\]]*)\]|([A-Z])((?:\[[^\[\]]*\])*)")
+_NTERM_RE = re.compile(r"^((?:\[[^\[\]]*\])+)-")
+_CTERM_RE = re.compile(r"-((?:\[[^\[\]]*\])+)$")
+_RESIDUE_RE = re.compile(r"([A-Z])((?:\[[^\[\]]*\])*)")
 _MOD_RE = re.compile(r"\[([^\[\]]*)\]")
 _SEQ_LINE_RE = re.compile(r"(?im)^([ \t]*SEQ[ \t]*=)[^\r\n]*")
 _TERMINI = ("N-term", "C-term")
@@ -52,6 +54,10 @@ _SELECTED_COLUMNS = [
 
 
 PtmMap = dict[tuple[str, str], tuple[str, Optional[str]]]
+
+
+class _Ambiguous(Exception):
+    """A residue matches more than one row that changes it into another residue."""
 
 
 class Run(NamedTuple):
@@ -222,6 +228,13 @@ def read_ptm_map(ptm_map: PathLike) -> PtmMap:
                     )
             if not mod:
                 raise ValueError(f"{where}: empty modification.")
+            for text in (mod, new_mod or ""):
+                if re.search(r"[\[\]\x00-\x1f\x7f]", text):
+                    raise ValueError(
+                        f"{where}: modification {text!r} has a bracket or a control "
+                        "character; give the name as it is written between the "
+                        "brackets."
+                    )
             if site in _TERMINI and new_site != site:
                 raise ValueError(f"{where}: a terminal modification cannot move.")
             if site not in _TERMINI and new_site in _TERMINI:
@@ -253,30 +266,57 @@ def convert_ptms(seq: str, ptm_map: PtmMap) -> Optional[str]:
     -------
     str or None
         The rewritten sequence, which is ``seq`` itself when nothing changes, or
-        ``None`` if ``seq`` is not a plain ProForma sequence (for instance, it has
-        modified ranges or labile modifications) and so cannot be rewritten.
+        ``None`` if ``seq`` cannot be rewritten: it is not a plain ProForma
+        sequence (for instance, it has modified ranges or labile modifications),
+        or one residue carries two modifications that each turn it into another
+        residue, so that the result would be ambiguous.
     """
     if not _PLAIN_PROFORMA_RE.fullmatch(seq):
         return None
 
-    def token(match: re.Match) -> str:
-        nterm, cterm, residue, mods = match.groups()
-        if nterm is not None:
-            new = ptm_map.get(("N-term", nterm), ("N-term", nterm))[1]
-            return f"[{new}]-" if new else ""
-        if cterm is not None:
-            new = ptm_map.get(("C-term", cterm), ("C-term", cterm))[1]
-            return f"-[{new}]" if new else ""
-        new_residue, kept = residue, []
-        for mod in _MOD_RE.findall(mods):
-            new_site, new_mod = ptm_map.get((residue, mod), (residue, mod))
-            if new_site != residue:
-                new_residue = new_site
+    def terminal(site: str, tags: str) -> str:
+        mods = []
+        for mod in _MOD_RE.findall(tags):
+            new = ptm_map.get((site, mod), (site, mod))[1]
+            if new:
+                mods.append(new)
+        return "".join(f"[{mod}]" for mod in mods)
+
+    def residue_token(match: re.Match) -> str:
+        residue, tags = match.groups()
+        mods = _MOD_RE.findall(tags)
+        changing = [
+            ptm_map[residue, mod][0]
+            for mod in mods
+            if (residue, mod) in ptm_map and ptm_map[residue, mod][0] != residue
+        ]
+        if len(changing) > 1:
+            raise _Ambiguous
+        new_residue = changing[0] if changing else residue
+        kept = []
+        for mod in mods:
+            # A modification is rewritten once: by its own row on the original
+            # residue or, failing that, by the row for the residue it ends up on.
+            row = ptm_map.get((residue, mod)) or ptm_map.get((new_residue, mod))
+            new_mod = row[1] if row else mod
             if new_mod:
                 kept.append(new_mod)
         return new_residue + "".join(f"[{mod}]" for mod in kept)
 
-    return _TOKEN_RE.sub(token, seq)
+    body = seq
+    nterm = cterm = ""
+    if match := _NTERM_RE.match(body):
+        nterm = terminal("N-term", match.group(1))
+        nterm = f"{nterm}-" if nterm else ""
+        body = body[match.end() :]
+    if match := _CTERM_RE.search(body):
+        cterm = terminal("C-term", match.group(1))
+        cterm = f"-{cterm}" if cterm else ""
+        body = body[: match.start()]
+    try:
+        return nterm + _RESIDUE_RE.sub(residue_token, body) + cterm
+    except _Ambiguous:
+        return None
 
 
 def _header(block: str) -> dict[str, str]:
@@ -532,7 +572,7 @@ def select_psms(
                     n_skipped += 1
                     continue
                 seq = header["SEQ"]
-                if conversions:
+                if conversions is not None:
                     new_seq = convert_ptms(seq, conversions)
                     if new_seq is None:
                         n_unconvertible += 1
@@ -552,7 +592,7 @@ def select_psms(
                 n_skipped,
             )
 
-        if conversions:
+        if conversions is not None:
             logging.info(
                 "Rewrote the modifications of %d of %d PSMs with %s",
                 n_converted,
@@ -561,8 +601,8 @@ def select_psms(
             )
             if n_unconvertible:
                 logging.warning(
-                    "Left %d sequences as they are: not plain ProForma, so their "
-                    "modifications cannot be rewritten",
+                    "Left %d sequences as they are: not plain ProForma, or "
+                    "ambiguous to rewrite, so their modifications were not rewritten",
                     n_unconvertible,
                 )
 
@@ -582,7 +622,7 @@ def select_psms(
                         continue
                     header = _header(block)
                     seq = header["SEQ"]
-                    if conversions:
+                    if conversions is not None:
                         seq = convert_ptms(seq, conversions) or seq
                         if seq != header["SEQ"]:
                             block = _SEQ_LINE_RE.sub(
