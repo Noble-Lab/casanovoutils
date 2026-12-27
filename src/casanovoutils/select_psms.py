@@ -5,6 +5,9 @@ Provides a single ``select_psms`` command that reads annotated MGF files, given
 directly or through a manifest that also names the experiment each run belongs
 to, and randomly selects up to ``max_psms`` PSMs per precursor (peptide plus
 charge), spread over as many experiments, and then as many runs, as possible.
+Modifications can first be merged or rewritten with a table (``ptm_map``), so
+that peptides that differ only in how an indistinguishable modification is
+written count as one precursor.
 """
 
 import csv
@@ -25,6 +28,17 @@ from .types import Commands
 
 _CHARGE_RE = re.compile(r"\+?(\d+)\+?")
 
+# A ProForma sequence of residues with bracketed modifications, with optional N- and
+# C-terminal modifications. Anything else (ranges, labile or global modifications) is
+# not rewritten.
+_PLAIN_PROFORMA_RE = re.compile(
+    r"(?:\[[^\[\]]*\]-)*(?:[A-Z](?:\[[^\[\]]*\])*)+(?:-\[[^\[\]]*\])*"
+)
+_TOKEN_RE = re.compile(r"\[([^\[\]]*)\]-|-\[([^\[\]]*)\]|([A-Z])((?:\[[^\[\]]*\])*)")
+_MOD_RE = re.compile(r"\[([^\[\]]*)\]")
+_SEQ_LINE_RE = re.compile(r"(?im)^([ \t]*SEQ[ \t]*=)[^\r\n]*")
+_TERMINI = ("N-term", "C-term")
+
 _SELECTED_COLUMNS = [
     "index",
     "sequence",
@@ -35,6 +49,9 @@ _SELECTED_COLUMNS = [
     "file",
     "n_available",
 ]
+
+
+PtmMap = dict[tuple[str, str], tuple[str, Optional[str]]]
 
 
 class Run(NamedTuple):
@@ -151,6 +168,115 @@ def read_manifest(manifest: PathLike) -> list[Run]:
     if not runs:
         raise ValueError(f"{manifest}: no MGF files listed.")
     return runs
+
+
+def read_ptm_map(ptm_map: PathLike) -> PtmMap:
+    """
+    Read the table that says how to rewrite modifications.
+
+    Parameters
+    ----------
+    ptm_map : PathLike
+        Tab-separated file with a header and the columns ``site``,
+        ``modification``, ``becomes_site`` and ``becomes_modification``; other
+        columns are ignored. ``site`` is a residue (one capital letter), or
+        ``N-term`` or ``C-term``. ``modification`` is the modification as it is
+        written in the SEQ= field, between the brackets, e.g. ``Ethyl``. In
+        sequences, that modification on that site is replaced by
+        ``becomes_modification`` on ``becomes_site``. An empty
+        ``becomes_site`` leaves the site as it is, and an empty
+        ``becomes_modification`` removes the modification. A residue can become
+        another residue (``N``, ``Deamidated``, ``D``, empty writes an
+        asparagine deamidation as aspartate); a terminus cannot become anything
+        else. Each row is applied once, so the targets must be the final forms.
+
+    Returns
+    -------
+    PtmMap
+        ``{(site, modification): (new site, new modification or None)}``.
+
+    Raises
+    ------
+    ValueError
+        If a column or value is missing or malformed, a site and modification
+        is listed twice, or the target of a row is itself rewritten.
+    """
+    ptm_map = pathlib.Path(ptm_map)
+    result: PtmMap = {}
+    with open(ptm_map, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        columns = {"site", "modification", "becomes_site", "becomes_modification"}
+        missing = columns - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"{ptm_map}: missing column(s) {sorted(missing)}.")
+        for row in reader:
+            where = f"{ptm_map}, line {reader.line_num}"
+            site = (row["site"] or "").strip()
+            mod = (row["modification"] or "").strip()
+            new_site = (row["becomes_site"] or "").strip() or site
+            new_mod = (row["becomes_modification"] or "").strip() or None
+            for name in (site, new_site):
+                if name not in _TERMINI and not re.fullmatch(r"[A-Z]", name):
+                    raise ValueError(
+                        f"{where}: {name!r} is not a residue, N-term or C-term."
+                    )
+            if not mod:
+                raise ValueError(f"{where}: empty modification.")
+            if site in _TERMINI and new_site != site:
+                raise ValueError(f"{where}: a terminal modification cannot move.")
+            if site not in _TERMINI and new_site in _TERMINI:
+                raise ValueError(f"{where}: a residue cannot become a terminus.")
+            if (site, mod) in result:
+                raise ValueError(f"{where}: {mod} on {site} is listed twice.")
+            result[site, mod] = (new_site, new_mod)
+    for (site, mod), target in result.items():
+        if target != (site, mod) and target in result and result[target] != target:
+            raise ValueError(
+                f"{ptm_map}: {mod} on {site} becomes {target[1]} on {target[0]}, "
+                "which is itself rewritten; give the final form."
+            )
+    return result
+
+
+def convert_ptms(seq: str, ptm_map: PtmMap) -> Optional[str]:
+    """
+    Rewrite the modifications of a ProForma sequence with a modification map.
+
+    Parameters
+    ----------
+    seq : str
+        ProForma sequence, with modifications between brackets.
+    ptm_map : PtmMap
+        As returned by ``read_ptm_map``.
+
+    Returns
+    -------
+    str or None
+        The rewritten sequence, which is ``seq`` itself when nothing changes, or
+        ``None`` if ``seq`` is not a plain ProForma sequence (for instance, it has
+        modified ranges or labile modifications) and so cannot be rewritten.
+    """
+    if not _PLAIN_PROFORMA_RE.fullmatch(seq):
+        return None
+
+    def token(match: re.Match) -> str:
+        nterm, cterm, residue, mods = match.groups()
+        if nterm is not None:
+            new = ptm_map.get(("N-term", nterm), ("N-term", nterm))[1]
+            return f"[{new}]-" if new else ""
+        if cterm is not None:
+            new = ptm_map.get(("C-term", cterm), ("C-term", cterm))[1]
+            return f"-[{new}]" if new else ""
+        new_residue, kept = residue, []
+        for mod in _MOD_RE.findall(mods):
+            new_site, new_mod = ptm_map.get((residue, mod), (residue, mod))
+            if new_site != residue:
+                new_residue = new_site
+            if new_mod:
+                kept.append(new_mod)
+        return new_residue + "".join(f"[{mod}]" for mod in kept)
+
+    return _TOKEN_RE.sub(token, seq)
 
 
 def _header(block: str) -> dict[str, str]:
@@ -288,6 +414,7 @@ def select_psms(
     ignore_mods: bool = False,
     selected_tsv: Optional[PathLike] = None,
     random_seed: int = 42,
+    ptm_map: Optional[PathLike] = None,
 ) -> None:
     """
     Reduce PSM redundancy by sampling a limited number of PSMs per precursor.
@@ -306,10 +433,16 @@ def select_psms(
     Without a manifest, every file is its own run and there are no experiments:
     the PSMs are spread over runs, then over spectra within a run.
 
+    With ptm_map, modifications are rewritten before the PSMs are grouped, so that
+    peptides that differ only in how an indistinguishable modification is
+    written, such as two isobaric modifications of one residue, count as one
+    precursor. The selected spectra carry the rewritten sequences.
+
     PSMs are not ranked or filtered by score or q-value: filter the input
     beforehand. Spectra without a SEQ= field or a single CHARGE= value are
-    skipped and counted in the log. Selected spectra are copied unchanged, in
-    input order; MGF global header lines are not preserved.
+    skipped and counted in the log. Selected spectra are copied in input order,
+    unchanged except for a SEQ= field rewritten by ptm_map; MGF global header
+    lines are not preserved.
 
     Parameters
     ----------
@@ -331,10 +464,22 @@ def select_psms(
         Treat modified forms of a peptide as the same precursor.
     selected_tsv : PathLike, optional
         Also write a table of the selected PSMs, in output order: sequence,
-        charge, experiment, run, scan, file and number of PSMs available.
+        charge, experiment, run, scan, file and number of PSMs available, and
+        with ptm_map the sequence as it was in the input (original_sequence).
         Without a manifest, the experiment column is empty.
     random_seed : int, default=42
         Seed for reproducible sampling.
+    ptm_map : PathLike, optional
+        Tab-separated file that says how to rewrite modifications before the
+        PSMs are grouped. Columns: site (a residue, N-term or C-term),
+        modification (as written in SEQ=), becomes_site and
+        becomes_modification (both may be empty: the site is then unchanged, or
+        the modification is removed). For instance, a row with site K,
+        modification Ethyl and becomes_modification Dimethyl merges the two
+        isobaric modifications; N, Deamidated, D and an empty last column writes
+        deamidated asparagine as aspartate. Each row is applied once, so give
+        the final form. Sequences that are not plain ProForma (for instance,
+        with modified ranges) are left as they are, and counted in the log.
     """
     if isinstance(max_psms, bool) or not isinstance(max_psms, int) or max_psms < 1:
         raise ValueError(f"--max_psms must be a positive integer, got {max_psms!r}.")
@@ -345,6 +490,7 @@ def select_psms(
     runs = (
         read_manifest(manifest) if manifest is not None else runs_from_files(mgf_files)
     )
+    conversions = read_ptm_map(ptm_map) if ptm_map is not None else None
 
     outfile = pathlib.Path(outfile)
     log_file = outfile.with_suffix(".log")
@@ -358,6 +504,8 @@ def select_psms(
     inputs = [run.path for run in runs]
     if manifest is not None:
         inputs.append(pathlib.Path(manifest))
+    if ptm_map is not None:
+        inputs.append(pathlib.Path(ptm_map))
     check_distinct(outputs, inputs)
 
     file_handler = configure_logging(log_file)
@@ -375,7 +523,7 @@ def select_psms(
 
         # First pass: record where each precursor's PSMs are.
         precursors: dict[tuple[str, str], list[PSM]] = defaultdict(list)
-        n_psms = n_skipped = 0
+        n_psms = n_skipped = n_converted = n_unconvertible = 0
         for i, run in enumerate(tqdm.tqdm(runs, desc="Reading PSMs", unit="run")):
             for j, block in enumerate(_iter_raw_blocks([run.path])):
                 header = _header(block)
@@ -383,8 +531,16 @@ def select_psms(
                 if not header.get("SEQ") or charge is None:
                     n_skipped += 1
                     continue
+                seq = header["SEQ"]
+                if conversions:
+                    new_seq = convert_ptms(seq, conversions)
+                    if new_seq is None:
+                        n_unconvertible += 1
+                    else:
+                        n_converted += new_seq != seq
+                        seq = new_seq
                 key = _group_key(
-                    {"params": {"seq": header["SEQ"], "charge": charge}},
+                    {"params": {"seq": seq, "charge": charge}},
                     precursor=True,
                     ignore_mods=ignore_mods,
                 )
@@ -395,6 +551,20 @@ def select_psms(
                 "Skipped %d spectra without a SEQ= field or a single CHARGE= value",
                 n_skipped,
             )
+
+        if conversions:
+            logging.info(
+                "Rewrote the modifications of %d of %d PSMs with %s",
+                n_converted,
+                n_psms,
+                ptm_map,
+            )
+            if n_unconvertible:
+                logging.warning(
+                    "Left %d sequences as they are: not plain ProForma, so their "
+                    "modifications cannot be rewritten",
+                    n_unconvertible,
+                )
 
         rng = random.Random(random_seed)
         selected: dict[int, dict[int, int]] = defaultdict(dict)
@@ -410,13 +580,20 @@ def select_psms(
                 for j, block in enumerate(_iter_raw_blocks([run.path])):
                     if j not in selected[i]:
                         continue
+                    header = _header(block)
+                    seq = header["SEQ"]
+                    if conversions:
+                        seq = convert_ptms(seq, conversions) or seq
+                        if seq != header["SEQ"]:
+                            block = _SEQ_LINE_RE.sub(
+                                lambda m: m.group(1) + seq, block, count=1
+                            )
                     out.write(block if block.endswith("\n") else block + "\n")
                     if selected_tsv is not None:
-                        header = _header(block)
                         rows.append(
                             [
                                 len(rows),
-                                header["SEQ"],
+                                seq,
                                 _parse_charge(header["CHARGE"]),
                                 run.experiment,
                                 run.name,
@@ -424,11 +601,15 @@ def select_psms(
                                 run.path,
                                 selected[i][j],
                             ]
+                            + ([header["SEQ"]] if conversions is not None else [])
                         )
         if selected_tsv is not None:
             with open(selected_tsv, "w", newline="") as f:
                 writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-                writer.writerow(_SELECTED_COLUMNS)
+                writer.writerow(
+                    _SELECTED_COLUMNS
+                    + (["original_sequence"] if conversions is not None else [])
+                )
                 writer.writerows(rows)
 
         logging.info(

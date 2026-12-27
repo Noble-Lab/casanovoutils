@@ -7,6 +7,13 @@
 - `casanovoutils select_psms`: reduce PSM redundancy by randomly sampling up to
   `--max_psms` PSMs per precursor, spread over runs and, with `--manifest`,
   over experiments.
+- `casanovoutils select_psms`: `--ptm_map` takes a table that rewrites
+  modifications before the PSMs are grouped into precursors, so that peptides
+  differing only in how an indistinguishable modification is written (for
+  instance, two isobaric modifications of one residue, or a deamidated
+  asparagine and an aspartate) count as one. The selected spectra carry the
+  rewritten sequences, and the `--selected_tsv` table gains an
+  `original_sequence` column.
 - `casanovoutils plot spectrum` / `casanovoutils plot mirror`: plot an
   annotated spectrum, or a mirror plot of a predicted versus ground-truth
   annotation, from a Casanovo mzTab result and its peak file.
