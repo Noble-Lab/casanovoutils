@@ -541,8 +541,8 @@ is 3 and 1, not 2 and 2, because that draws on four runs rather than three.
 Precursors with `max_psms` or fewer PSMs are kept whole. PSMs are not ranked or
 filtered by score or q-value: filter the input beforehand. Spectra without a
 `SEQ=` field or a single `CHARGE=` value are skipped and counted in the log.
-Selected spectra are copied unchanged, in input order; MGF global header lines
-are not preserved.
+Selected spectra are copied in input order, unchanged except for a `SEQ=` field
+rewritten by `--ptm_map`; MGF global header lines are not preserved.
 
 Without `--manifest`, every file is its own run and step 1 does not apply: the
 PSMs are spread over runs, then over spectra within a run.
@@ -554,8 +554,9 @@ PSMs are spread over runs, then over spectra within a run.
 | `--manifest` | path | `None` | Tab-separated table naming the experiment of each run (see below); cannot be combined with `mgf_files` |
 | `--max_psms` | int | `3` | Maximum number of PSMs per precursor |
 | `--ignore_mods` | bool | `False` | Treat modified forms of a peptide as the same precursor |
-| `--selected_tsv` | path | `None` | Also write a table of the selected PSMs, in output order: sequence, charge, experiment, run, scan, file and number of PSMs available; the experiment column is empty without `--manifest` |
+| `--selected_tsv` | path | `None` | Also write a table of the selected PSMs, in output order: sequence, charge, experiment, run, scan, file and number of PSMs available (with `--ptm_map`, also the sequence as it was in the input, `original_sequence`); the experiment column is empty without `--manifest` |
 | `--random_seed` | int | `42` | Seed for reproducible sampling |
+| `--ptm_map` | path | `None` | Tab-separated table that rewrites modifications before the PSMs are grouped (see below) |
 
 The manifest has a header and one row per MGF file. It is needed only to group
 runs into experiments. Listing a file twice, or a run twice in one experiment,
@@ -566,6 +567,30 @@ is an error.
 | `file` | Annotated MGF file, with peptides in `SEQ=` fields; relative paths are relative to the manifest |
 | `experiment` | Name of the experiment the run belongs to |
 | `run` | Optional run name (default: file name without extension) |
+
+With `--ptm_map`, modifications are rewritten before the PSMs are grouped, so
+that peptides that differ only in how an indistinguishable modification is
+written count as one precursor. The selected spectra carry the rewritten
+sequences. The table has a header and one row per rewrite; other columns are
+ignored.
+
+| Column | Description |
+| --- | --- |
+| `site` | A residue (one capital letter), `N-term` or `C-term` |
+| `modification` | The modification as written between the brackets of `SEQ=`, e.g. `Ethyl` |
+| `becomes_site` | The site after the rewrite; empty leaves it as it is. A residue can become another residue, but a terminus cannot become anything else |
+| `becomes_modification` | The modification after the rewrite; empty removes it |
+
+For example, `K`, `Ethyl`, `K`, `Dimethyl` merges two isobaric modifications of
+lysine, and `N`, `Deamidated`, `D` with an empty last column writes a
+deamidated asparagine as aspartate. Each row is applied once, so give the final
+form: a row whose target is itself rewritten is an error. Sequences that are
+not plain ProForma (for instance, with modified ranges or labile modifications)
+are left as they are, and counted in the log; so are sequences in which one
+residue carries two modifications that each turn it into a different residue.
+A modification that stays on a residue that has changed is rewritten by the
+row for the new residue. Modification names cannot contain brackets or control
+characters.
 
 **Examples:**
 
@@ -583,6 +608,10 @@ casanovoutils select_psms --manifest manifest.tsv --outfile selected.mgf \
 # One PSM per precursor
 casanovoutils select_psms --manifest manifest.tsv --outfile selected.mgf \
   --max_psms 1
+
+# Merge isobaric modifications first
+casanovoutils select_psms --manifest manifest.tsv --outfile selected.mgf \
+  --ptm_map ptm_merges.tsv
 ```
 
 ---
