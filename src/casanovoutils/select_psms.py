@@ -269,9 +269,11 @@ def check_distinct(outputs: list[pathlib.Path], inputs: list[pathlib.Path]) -> N
     for path in outputs + inputs:
         other = seen.get(key(path))
         if other is not None:
-            named = f"{path}" if other == path else f"{path} and {other} are"
+            named = f"the same file is used twice ({path})"
+            if other != path:
+                named = f"{path} and {other} are the same file"
             raise ValueError(
-                f"{named} the same file: the output, log and table files must "
+                f"{named}: the output, log and table files must "
                 "differ from each other and from the input files."
             )
         seen[key(path)] = path
@@ -298,7 +300,7 @@ def select_psms(
     Once every experiment has been drawn from, further PSMs go to runs not yet
     used, wherever they are, rather than being balanced across experiments. Two
     PSMs from one experiment but different runs are preferred to two from one
-    run, because runs rank above spectra above.
+    run, because runs rank above spectra.
 
     Without a manifest, every file is its own run and there are no experiments:
     the PSMs are spread over runs, then over spectra within a run.
@@ -335,6 +337,8 @@ def select_psms(
     """
     if isinstance(max_psms, bool) or not isinstance(max_psms, int) or max_psms < 1:
         raise ValueError(f"--max_psms must be a positive integer, got {max_psms!r}.")
+    if isinstance(random_seed, bool) or not isinstance(random_seed, int):
+        raise ValueError(f"--random_seed must be an integer, got {random_seed!r}.")
     if mgf_files and manifest is not None:
         raise ValueError("Pass either MGF files or --manifest, not both.")
     runs = (
@@ -345,7 +349,11 @@ def select_psms(
     log_file = outfile.with_suffix(".log")
     outputs = [outfile, log_file]
     if selected_tsv is not None:
-        outputs.append(pathlib.Path(selected_tsv))
+        selected_tsv = pathlib.Path(selected_tsv)
+        # It is written last, so a bad path would otherwise waste the whole run.
+        if not selected_tsv.parent.is_dir():
+            raise FileNotFoundError(f"no such directory: {selected_tsv.parent}")
+        outputs.append(selected_tsv)
     inputs = [run.path for run in runs]
     if manifest is not None:
         inputs.append(pathlib.Path(manifest))

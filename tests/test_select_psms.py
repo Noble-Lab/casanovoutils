@@ -223,6 +223,35 @@ def test_rejects_bad_max_psms(make_input, tmp_path, max_psms):
         )
 
 
+@pytest.mark.parametrize("random_seed", ["abc", 1.5, True])
+def test_rejects_bad_random_seed(make_input, tmp_path, random_seed):
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match="random_seed"):
+        select_psms(
+            outfile=tmp_path / "out.mgf",
+            manifest=data.manifest,
+            random_seed=random_seed,
+        )
+
+
+def test_rejects_a_table_in_a_missing_directory_before_writing(make_input, tmp_path):
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(FileNotFoundError, match="no such directory"):
+        select_psms(
+            outfile=tmp_path / "out.mgf",
+            manifest=data.manifest,
+            selected_tsv=tmp_path / "missing" / "out.tsv",
+        )
+    assert not (tmp_path / "out.mgf").exists()
+
+
+def test_names_an_output_used_twice(make_input, tmp_path):
+    """An output ending in .log is also its own log."""
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match=r"the same file is used twice \(.*out.log\)"):
+        select_psms(outfile=tmp_path / "out.log", manifest=data.manifest)
+
+
 def test_never_overwrites_a_hard_linked_input(make_input, tmp_path):
     """Two names for one file resolve differently, so compare file identity."""
     data = make_input({("A", "r1"): [_block()]})
