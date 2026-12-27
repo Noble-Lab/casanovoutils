@@ -243,7 +243,8 @@ def check_distinct(outputs: list[pathlib.Path], inputs: list[pathlib.Path]) -> N
     Opening an output truncates it, so this must run before any is opened.
     Paths that exist are compared by file identity, since two names can be
     hard links to one file and then resolve differently; paths that do not
-    exist yet are compared by their resolved names.
+    exist yet are compared by their resolved names, ignoring case, since some
+    filesystems (the macOS default among them) would make them one file.
 
     Parameters
     ----------
@@ -263,7 +264,7 @@ def check_distinct(outputs: list[pathlib.Path], inputs: list[pathlib.Path]) -> N
             info = path.stat()
             return (info.st_dev, info.st_ino)
         except OSError:
-            return path.resolve()
+            return str(path.resolve()).casefold()
 
     seen: dict = {}
     for path in outputs + inputs:

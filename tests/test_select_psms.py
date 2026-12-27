@@ -252,6 +252,21 @@ def test_names_an_output_used_twice(make_input, tmp_path):
         select_psms(outfile=tmp_path / "out.log", manifest=data.manifest)
 
 
+@pytest.mark.parametrize("outfile, table", [("out.mgf", "OUT.mgf"), ("out.LOG", None)])
+def test_rejects_new_outputs_differing_only_in_case(
+    make_input, tmp_path, outfile, table
+):
+    """On a case-insensitive filesystem these would be one file."""
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(
+            outfile=tmp_path / outfile,
+            manifest=data.manifest,
+            selected_tsv=tmp_path / table if table else None,
+        )
+    assert not (tmp_path / outfile).exists()
+
+
 def test_never_overwrites_a_hard_linked_input(make_input, tmp_path):
     """Two names for one file resolve differently, so compare file identity."""
     data = make_input({("A", "r1"): [_block()]})
