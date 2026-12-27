@@ -1,4 +1,5 @@
 import csv
+import statistics
 
 import numpy as np
 import pytest
@@ -978,3 +979,24 @@ def test_summarize_writes_the_ion_coverage_plot(tmp_path):
     html = (out_dir / "summary.html").read_text()
     assert "Proportion of b/y ions matched by a peak" in html
     assert "ion_coverage.png" in html
+
+
+def test_summarize_writes_the_exact_coverage_medians(tmp_path):
+    """coverage_medians.tsv holds the exact median of each coverage measure."""
+    mgf_path = tmp_path / "test.mgf"
+    mgf_path.write_text(SMALL_MGF_ANNOTATED)
+    out_dir = tmp_path / "summary"
+
+    summarize_mgf(str(mgf_path), output_root=str(out_dir))
+
+    with open(out_dir / "fragment_coverage.tsv") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    with open(out_dir / "coverage_medians.tsv") as fh:
+        medians = {r["measure"]: r for r in csv.DictReader(fh, delimiter="\t")}
+    assert set(medians) == {"proportion_matched", "proportion_ions_matched"}
+    for measure in medians:
+        values = [float(row[measure]) for row in rows if row[measure] != ""]
+        assert int(medians[measure]["n_spectra"]) == len(values)
+        assert float(medians[measure]["median"]) == pytest.approx(
+            statistics.median(values), abs=1e-5
+        )

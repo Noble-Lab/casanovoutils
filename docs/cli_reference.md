@@ -329,6 +329,10 @@ of peak intensity matched by b/y ions) and `ion_coverage.png` (the proportion
 of theoretical b/y ions matched by a peak); see
 [`fragment-coverage`](#fragment-coverage) for how each is computed.
 
+The median of each measure over the scored spectra is also written to
+`coverage_medians.tsv` (columns `measure`, `n_spectra`, `median`), so that
+other scripts can read it.
+
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
 | `mgf_file` | path | required | Input MGF file |
