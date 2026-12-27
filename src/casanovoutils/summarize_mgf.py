@@ -2,16 +2,24 @@
 """MGF file visualization tools.
 
 fragment-coverage:
-    Calculate the proportion of total fragment ion intensity explained by
-    b- and y-ions (including neutral losses of NH3 and H2O) for each spectrum
-    in an annotated MGF file.
+    Calculate two complementary measures of fragment ion coverage for each
+    spectrum in an annotated MGF file:
+
+      * intensity coverage: the proportion of total peak intensity explained
+        by b- and y-ions (including neutral losses);
+      * ion coverage: the proportion of the peptide's theoretical b- and
+        y-ions that are matched by a peak. An ion counts as matched if its
+        own peak is present or if its water or ammonia loss peak is (isotope
+        peaks of these included), so this measures how much of the fragment
+        ion series is seen. Other neutral losses do not count here.
 
     The peptide annotation is read from the SEQ= field (ProForma notation).
 
     Outputs:
       1. A TSV with columns: scan, filename, sequence, charge, n_peaks,
-         n_matched, proportion_matched
-      2. A histogram (PNG) of the proportion distribution.
+         n_matched, proportion_matched, n_ions_matched, n_ions_total,
+         proportion_ions_matched
+      2. A histogram (PNG) of each of the two proportion distributions.
 
 charge-distribution:
     Compute the global charge state distribution from an MGF file.
@@ -69,6 +77,7 @@ from .denovoutils import get_mgf_psms_df, process_spectrum
 try:
     from lark.exceptions import LarkError
     from pyteomics import mgf, proforma as pyteomics_proforma
+    from spectrum_utils import proforma as su_proforma
     from spectrum_utils.spectrum import MsmsSpectrum
 except ImportError as e:
     print(f"Error: failed to import required packages: {e}", file=sys.stderr)
@@ -587,6 +596,67 @@ def cterm_aa_distribution(
 
 
 # ---------------------------------------------------------------------------
+# Fragment coverage — shared scoring helpers
+# ---------------------------------------------------------------------------
+
+
+def _n_theoretical_by_ions(seq: str, charge: int, max_charge: str) -> int:
+    """Number of theoretical b/y ions for a peptide.
+
+    A peptide of *n* residues has n-1 b ions and n-1 y ions per fragment
+    charge state, and fragment charges 1..k are annotated, where *k* is the
+    precursor charge (``max_charge='max'``) or the precursor charge minus one,
+    at least one (``max_charge='1less'``). This matches the set of ions
+    ``spectrum_utils`` generates for ``ion_types='by'``.
+
+    Returns 0 for a single-residue peptide (no fragments) or an unparseable
+    sequence.
+    """
+    try:
+        n_residues = len(pyteomics_proforma.parse(seq)[0])
+    except Exception:
+        # pyteomics rejects some forms that are annotated, such as modified
+        # ranges. Fall back to the annotation parser, which is much slower.
+        try:
+            n_residues = len(su_proforma.parse(seq)[0].sequence)
+        except Exception:
+            return 0
+    if n_residues < 2:
+        return 0
+    max_ion_charge = charge if max_charge == "max" else max(1, charge - 1)
+    return 2 * (n_residues - 1) * max_ion_charge
+
+
+# Neutral losses that count towards ion coverage. The many rarer losses match
+# so many peaks by chance that they would blur right and wrong peptides.
+_ION_COVERAGE_LOSSES = (None, "-H2O", "-NH3")
+
+
+def _count_matched_by_ions(spectrum) -> int:
+    """Number of distinct theoretical b/y ions matched by a peak.
+
+    An ion counts as matched if any peak is annotated with it as the ion
+    itself or as its water or ammonia loss, isotope peaks included.
+    Each (ion, fragment charge) pair is counted once however many peaks carry
+    it.
+    """
+    matched = set()
+    for ann in spectrum.annotation:
+        for frag in ann.fragment_annotations:
+            ion_type = getattr(frag, "ion_type", "")
+            if ion_type[:1] in ("b", "y") and frag.neutral_loss in _ION_COVERAGE_LOSSES:
+                matched.add((ion_type, frag.charge))
+    return len(matched)
+
+
+def _ion_proportion(n_matched: int, n_total: int) -> float | None:
+    """Proportion of theoretical ions matched, or None when there are none."""
+    if n_total <= 0:
+        return None
+    return n_matched / n_total
+
+
+# ---------------------------------------------------------------------------
 # Fragment coverage — multiprocessing worker
 # ---------------------------------------------------------------------------
 
@@ -608,7 +678,8 @@ def _annotate_chunk(args):
     Returns
     -------
     list of tagged tuples:
-        ("ok",         scan, filename, seq, charge, n_peaks, n_matched, prop)
+        ("ok",         scan, filename, seq, charge, n_peaks, n_matched, prop,
+                       n_ions_matched, n_ions_total)
         ("lark_error", scan, seq, err_str)
         ("error",      scan, seq, err_str)
     """
@@ -653,7 +724,22 @@ def _annotate_chunk(args):
         prop = (
             float(matched_intensity / total_intensity) if total_intensity > 0 else 0.0
         )
-        results.append(("ok", scan, filename, seq, charge, n_peaks, n_matched, prop))
+        n_ions_matched = _count_matched_by_ions(spectrum)
+        n_ions_total = _n_theoretical_by_ions(seq, charge, max_charge)
+        results.append(
+            (
+                "ok",
+                scan,
+                filename,
+                seq,
+                charge,
+                n_peaks,
+                n_matched,
+                prop,
+                n_ions_matched,
+                n_ions_total,
+            )
+        )
     return results
 
 
@@ -673,7 +759,10 @@ def _compute_coverage_results(
     """Compute fragment ion coverage for all spectra.
 
     Returns (results, n_skipped).
-    results is a list of (scan, filename, seq, charge, n_peaks, n_matched, prop).
+    results is a list of (scan, filename, seq, charge, n_peaks, n_matched, prop,
+    n_ions_matched, n_ions_total), where *prop* is the proportion of peak
+    intensity matched by b/y ions and *n_ions_matched* / *n_ions_total* count
+    the theoretical b/y ions seen and expected.
 
     Parameters
     ----------
@@ -770,7 +859,19 @@ def _compute_coverage_results(
                 if total_intensity > 0
                 else 0.0
             )
-            results.append((scan, filename, seq, charge, n_peaks, n_matched, prop))
+            results.append(
+                (
+                    scan,
+                    filename,
+                    seq,
+                    charge,
+                    n_peaks,
+                    n_matched,
+                    prop,
+                    _count_matched_by_ions(spectrum),
+                    _n_theoretical_by_ions(seq, charge, max_charge),
+                )
+            )
 
         return results, n_skipped
 
@@ -830,10 +931,7 @@ def _compute_coverage_results(
         for future in futures:
             for item in future.result():
                 if item[0] == "ok":
-                    _, scan, filename, seq, charge, n_peaks, n_matched, prop = item
-                    results.append(
-                        (scan, filename, seq, charge, n_peaks, n_matched, prop)
-                    )
+                    results.append(item[1:])
                     n_scored += 1
                     if n_scored % 10000 == 0:
                         print(f"  {n_scored} spectra scored ...", file=sys.stderr)
@@ -866,11 +964,12 @@ def fragment_coverage(
     output_tsv="fragment_coverage.tsv",
     output_full_tsv="fragment_coverage.full.tsv",
     output_plot="fragment_coverage.png",
+    output_ion_plot="ion_coverage.png",
     workers=1,
     max_charge="1less",
     neutral_losses=True,
 ):
-    """Fragment ion intensity coverage for annotated MGF spectra.
+    """Fragment ion coverage for annotated MGF spectra.
 
     Parameters
     ----------
@@ -885,7 +984,10 @@ def fragment_coverage(
     output_full_tsv : str
         Output per-spectrum TSV path (default: fragment_coverage.full.tsv).
     output_plot : str
-        Output histogram path (default: fragment_coverage.png).
+        Output intensity coverage histogram path
+        (default: fragment_coverage.png).
+    output_ion_plot : str
+        Output ion coverage histogram path (default: ion_coverage.png).
     workers : int
         Number of parallel worker processes (default: 1).
     max_charge : str
@@ -927,9 +1029,18 @@ def fragment_coverage(
     # -- Full per-spectrum TSV (in input order) --------------------------------
     with open(output_full_tsv, "w", newline="") as fh:
         w = csv.writer(fh, delimiter="\t")
-        w.writerow(["scan", "peptide", "charge", "coverage"])
-        for scan, _, seq, charge, _, _, prop in results:
-            w.writerow([scan, seq, charge, f"{prop:.6f}"])
+        w.writerow(["scan", "peptide", "charge", "coverage", "ion_coverage"])
+        for scan, _, seq, charge, _, _, prop, n_ions_matched, n_ions_total in results:
+            ion_prop = _ion_proportion(n_ions_matched, n_ions_total)
+            w.writerow(
+                [
+                    scan,
+                    seq,
+                    charge,
+                    f"{prop:.6f}",
+                    "" if ion_prop is None else f"{ion_prop:.6f}",
+                ]
+            )
     print(f"Wrote {output_full_tsv}", file=sys.stderr)
 
     # -- TSV output (sorted by proportion_matched) ----------------------------
@@ -945,26 +1056,73 @@ def fragment_coverage(
                 "n_peaks",
                 "n_matched",
                 "proportion_matched",
+                "n_ions_matched",
+                "n_ions_total",
+                "proportion_ions_matched",
             ]
         )
-        for scan, filename, seq, charge, n_peaks, n_matched, prop in results:
-            w.writerow([scan, filename, seq, charge, n_peaks, n_matched, f"{prop:.6f}"])
+        for (
+            scan,
+            filename,
+            seq,
+            charge,
+            n_peaks,
+            n_matched,
+            prop,
+            n_ions_matched,
+            n_ions_total,
+        ) in results:
+            ion_prop = _ion_proportion(n_ions_matched, n_ions_total)
+            w.writerow(
+                [
+                    scan,
+                    filename,
+                    seq,
+                    charge,
+                    n_peaks,
+                    n_matched,
+                    f"{prop:.6f}",
+                    n_ions_matched,
+                    n_ions_total,
+                    "" if ion_prop is None else f"{ion_prop:.6f}",
+                ]
+            )
     print(f"Wrote {output_tsv}", file=sys.stderr)
 
-    # -- Histogram -----------------------------------------------------------
+    # -- Histograms ----------------------------------------------------------
     if results:
         proportions = np.array([r[6] for r in results])
         fig = _make_histogram_fig(
             proportions,
             xlabel="Proportion of intensity matched by b/y ions",
             title=(
-                f"Fragment ion coverage  (n={len(proportions):,}, "
+                f"Fragment ion intensity coverage  (n={len(proportions):,}, "
                 f"median={np.median(proportions):.3f})"
             ),
         )
         fig.savefig(output_plot, dpi=150)
         plt.close(fig)
         print(f"Wrote {output_plot}", file=sys.stderr)
+
+        ion_proportions = np.array(
+            [
+                ion_prop
+                for r in results
+                if (ion_prop := _ion_proportion(r[7], r[8])) is not None
+            ]
+        )
+        if ion_proportions.size:
+            fig = _make_histogram_fig(
+                ion_proportions,
+                xlabel="Proportion of b/y ions matched by a peak",
+                title=(
+                    f"Fragment ion coverage  (n={ion_proportions.size:,}, "
+                    f"median={np.median(ion_proportions):.3f})"
+                ),
+            )
+            fig.savefig(output_ion_plot, dpi=150)
+            plt.close(fig)
+            print(f"Wrote {output_ion_plot}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -985,6 +1143,8 @@ def _build_summary_html(
     lengths_stats: dict | None,
     coverage_png: str | None,
     coverage_stats: dict | None,
+    ion_coverage_png: str | None = None,
+    ion_coverage_stats: dict | None = None,
     mod_counts: Counter | None = None,
     cterm_counts: Counter | None = None,
     cterm_png: str | None = None,
@@ -998,6 +1158,7 @@ def _build_summary_html(
     body { font-family: sans-serif; margin: 2em; color: #222; }
     h1 { font-size: 1.6em; }
     h2 { font-size: 1.2em; margin-top: 2em; border-bottom: 1px solid #ccc; padding-bottom: 0.3em; }
+    h3 { font-size: 1.05em; margin-top: 1.5em; }
     table { border-collapse: collapse; margin: 0.8em 0; font-size: 0.9em; }
     th, td { border: 1px solid #bbb; padding: 0.3em 0.8em; text-align: left; }
     th { background: #f0f0f0; }
@@ -1103,11 +1264,35 @@ def _build_summary_html(
             )
         else:
             coverage_stats_html = "<p class='note'>No annotated spectra.</p>"
+        if ion_coverage_stats:
+            ion_coverage_stats_html = _table(
+                ["Metric", "Value"],
+                [
+                    ("Spectra scored", f"{ion_coverage_stats['n_scored']:,}"),
+                    ("Min ion coverage", f"{ion_coverage_stats['min']:.3f}"),
+                    ("Max ion coverage", f"{ion_coverage_stats['max']:.3f}"),
+                    ("Median ion coverage", f"{ion_coverage_stats['median']:.3f}"),
+                    ("Mean ion coverage", f"{ion_coverage_stats['mean']:.3f}"),
+                ],
+            )
+        else:
+            ion_coverage_stats_html = "<p class='note'>No annotated spectra.</p>"
+        ion_coverage_section = (
+            "<h3>Proportion of b/y ions matched by a peak</h3>"
+            "<p class='note'>Of the peptide's theoretical b and y ions, the"
+            " proportion for which a peak was found. An ion counts as matched"
+            " if the peak is the ion itself or its water or ammonia loss,"
+            " isotopes included.</p>"
+            f"{ion_coverage_stats_html}"
+            + (_img(ion_coverage_png) if ion_coverage_png else "")
+        )
         coverage_section = (
             f"<h2>Fragment Ion Coverage</h2>"
             f"{coverage_params}"
+            "<h3>Proportion of intensity matched by b/y ions</h3>"
             f"{coverage_stats_html}"
             f"{_img(coverage_png)}"
+            f"{ion_coverage_section}"
         )
 
     if mod_counts:
@@ -1329,7 +1514,12 @@ def summarize_mgf(
             cov_min = 1.0
             cov_max = 0.0
             cov_sum = 0.0
-            for _, _, _, _, _, _, prop in cov_results:
+            ion_bin_counts = np.zeros(_N_COV_BINS, dtype=np.int64)
+            ion_n = 0
+            ion_min = 1.0
+            ion_max = 0.0
+            ion_sum = 0.0
+            for _, _, _, _, _, _, prop, n_ions_matched, n_ions_total in cov_results:
                 bin_idx = min(int(prop * _N_COV_BINS), _N_COV_BINS - 1)
                 cov_bin_counts[bin_idx] += 1
                 if prop < cov_min:
@@ -1337,6 +1527,17 @@ def summarize_mgf(
                 if prop > cov_max:
                     cov_max = prop
                 cov_sum += prop
+
+                ion_prop = _ion_proportion(n_ions_matched, n_ions_total)
+                if ion_prop is None:
+                    continue
+                ion_n += 1
+                ion_bin_counts[min(int(ion_prop * _N_COV_BINS), _N_COV_BINS - 1)] += 1
+                if ion_prop < ion_min:
+                    ion_min = ion_prop
+                if ion_prop > ion_max:
+                    ion_max = ion_prop
+                ion_sum += ion_prop
 
             # -- Compute summary stats ----------------------------------------
             peaks_stats = _counter_stats(peak_counts_counter)
@@ -1349,6 +1550,15 @@ def summarize_mgf(
                     "max": cov_max,
                     "median": _median_from_bins(cov_bin_counts, _cov_bin_edges),
                     "mean": cov_sum / cov_n,
+                }
+            ion_coverage_stats = None
+            if ion_n > 0:
+                ion_coverage_stats = {
+                    "n_scored": ion_n,
+                    "min": ion_min,
+                    "max": ion_max,
+                    "median": _median_from_bins(ion_bin_counts, _cov_bin_edges),
+                    "mean": ion_sum / ion_n,
                 }
 
             # -- Write TSV files ----------------------------------------------
@@ -1406,10 +1616,43 @@ def summarize_mgf(
                         "n_peaks",
                         "n_matched",
                         "proportion_matched",
+                        "n_ions_matched",
+                        "n_ions_total",
+                        "proportion_ions_matched",
                     ],
                     [
-                        (scan, filename, seq, charge, n_peaks, n_matched, f"{prop:.6f}")
-                        for scan, filename, seq, charge, n_peaks, n_matched, prop in cov_results
+                        (
+                            scan,
+                            filename,
+                            seq,
+                            charge,
+                            n_peaks,
+                            n_matched,
+                            f"{prop:.6f}",
+                            n_ions_matched,
+                            n_ions_total,
+                            (
+                                ""
+                                if (
+                                    ion_prop := _ion_proportion(
+                                        n_ions_matched, n_ions_total
+                                    )
+                                )
+                                is None
+                                else f"{ion_prop:.6f}"
+                            ),
+                        )
+                        for (
+                            scan,
+                            filename,
+                            seq,
+                            charge,
+                            n_peaks,
+                            n_matched,
+                            prop,
+                            n_ions_matched,
+                            n_ions_total,
+                        ) in cov_results
                     ],
                 )
 
@@ -1474,11 +1717,26 @@ def summarize_mgf(
                         _cov_bin_edges,
                         xlabel="Proportion of intensity matched by b/y ions",
                         title=(
-                            f"Fragment ion coverage (n={cov_n:,},"
+                            f"Fragment ion intensity coverage (n={cov_n:,},"
                             f" median={coverage_stats['median']:.3f})"
                         ),
                     ),
                     "fragment_coverage.png",
+                )
+
+            ion_coverage_png: str | None = None
+            if ion_n > 0 and ion_coverage_stats:
+                ion_coverage_png = _save_fig(
+                    _make_histogram_fig_from_bins(
+                        ion_bin_counts,
+                        _cov_bin_edges,
+                        xlabel="Proportion of b/y ions matched by a peak",
+                        title=(
+                            f"Fragment ion coverage (n={ion_n:,},"
+                            f" median={ion_coverage_stats['median']:.3f})"
+                        ),
+                    ),
+                    "ion_coverage.png",
                 )
 
             # -- Build and write HTML -----------------------------------------
@@ -1496,6 +1754,8 @@ def summarize_mgf(
                 lengths_stats=lengths_stats,
                 coverage_png=coverage_png,
                 coverage_stats=coverage_stats,
+                ion_coverage_png=ion_coverage_png,
+                ion_coverage_stats=ion_coverage_stats,
                 mod_counts=mod_counts,
                 cterm_counts=cterm_counts,
                 cterm_png=cterm_png,

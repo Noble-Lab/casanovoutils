@@ -4,6 +4,14 @@
 
 ### Added
 
+- `summarize_mgf fragment-coverage` and `summarize_mgf summarize`: a second
+  coverage measure, the proportion of a peptide's theoretical b/y ions that
+  are matched by a peak, alongside the existing proportion of peak intensity
+  matched. It is written to the TSVs as `n_ions_matched`, `n_ions_total` and
+  `proportion_ions_matched`, and plotted as `ion_coverage.png`
+  (`--output_ion_plot` for the standalone command). An ion counts as matched
+  if its own peak or its water or ammonia loss peak is present, isotope peaks
+  included.
 - `casanovoutils select_psms`: reduce PSM redundancy by randomly sampling up to
   `--max_psms` PSMs per precursor, spread over runs and, with `--manifest`,
   over experiments.
