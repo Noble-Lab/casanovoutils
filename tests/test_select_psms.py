@@ -585,7 +585,9 @@ def _map_text(*rows):
     return header + "".join("\t".join(row) + "\n" for row in rows)
 
 
-@pytest.mark.parametrize("target", ["[Dimethyl]", "Dimethyl]", '"a\nb"', '"a\rb"'])
+@pytest.mark.parametrize(
+    "target", ["[Dimethyl]", "Dimethyl]", '"a\nb"', '"a\rb"', '"\n"', '" \r"']
+)
 def test_ptm_map_rejects_modification_text_that_would_break_seq(tmp_path, target):
     text = _map_text(("K", "Ethyl", "K", target))
     with pytest.raises(ValueError, match="bracket or a control character"):
@@ -636,3 +638,20 @@ def test_a_map_without_rows_still_reports_and_adds_the_column(
     assert all(r["original_sequence"] == r["sequence"] for r in rows)
     assert "Rewrote the modifications of 0 of 2 PSMs" in caplog.text
     assert "Left 1 sequences as they are" in caplog.text
+
+
+def test_an_empty_target_still_removes_the_modification(tmp_path):
+    ptm_map = read_ptm_map(_ptm_map(tmp_path, _map_text(("K", "Ethyl", "K", ""))))
+    assert convert_ptms("PEPK[Ethyl]", ptm_map) == "PEPK"
+
+
+def test_a_fallback_row_that_moves_the_modification_is_not_half_applied(tmp_path):
+    """N[Deamidated][+14.01565]: the D row would also turn D into E."""
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "Deamidated", "D", ""), ("D", "+14.01565", "E", "")),
+        )
+    )
+    assert convert_ptms("PEPN[Deamidated][+14.01565]K", ptm_map) is None
+    assert convert_ptms("PEPD[+14.01565]K", ptm_map) == "PEPEK"

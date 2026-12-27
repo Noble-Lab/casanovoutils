@@ -220,7 +220,8 @@ def read_ptm_map(ptm_map: PathLike) -> PtmMap:
             site = (row["site"] or "").strip()
             mod = (row["modification"] or "").strip()
             new_site = (row["becomes_site"] or "").strip() or site
-            new_mod = (row["becomes_modification"] or "").strip() or None
+            raw_new_mod = row["becomes_modification"] or ""
+            new_mod = raw_new_mod.strip() or None
             for name in (site, new_site):
                 if name not in _TERMINI and not re.fullmatch(r"[A-Z]", name):
                     raise ValueError(
@@ -228,7 +229,7 @@ def read_ptm_map(ptm_map: PathLike) -> PtmMap:
                     )
             if not mod:
                 raise ValueError(f"{where}: empty modification.")
-            for text in (mod, new_mod or ""):
+            for text in (mod, raw_new_mod):
                 if re.search(r"[\[\]\x00-\x1f\x7f]", text):
                     raise ValueError(
                         f"{where}: modification {text!r} has a bracket or a control "
@@ -298,6 +299,10 @@ def convert_ptms(seq: str, ptm_map: PtmMap) -> Optional[str]:
             # A modification is rewritten once: by its own row on the original
             # residue or, failing that, by the row for the residue it ends up on.
             row = ptm_map.get((residue, mod)) or ptm_map.get((new_residue, mod))
+            if row and row[0] != new_residue:
+                # The row would also move the modification to another residue,
+                # which cannot be done on top of the change already made.
+                raise _Ambiguous
             new_mod = row[1] if row else mod
             if new_mod:
                 kept.append(new_mod)
