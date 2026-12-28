@@ -1000,3 +1000,23 @@ def test_summarize_writes_the_exact_coverage_medians(tmp_path):
         assert float(medians[measure]["median"]) == pytest.approx(
             statistics.median(values), abs=1e-5
         )
+
+
+def test_summarize_removes_stale_coverage_medians(tmp_path):
+    """A rerun that scores nothing must not leave the earlier medians behind."""
+    scored = tmp_path / "scored.mgf"
+    scored.write_text(SMALL_MGF_ANNOTATED)
+    unscored = tmp_path / "unscored.mgf"
+    unscored.write_text(
+        "".join(
+            line
+            for line in SMALL_MGF_ANNOTATED.splitlines(keepends=True)
+            if not line.startswith("SEQ=")
+        )
+    )
+    out_dir = tmp_path / "summary"
+
+    summarize_mgf(str(scored), output_root=str(out_dir))
+    assert (out_dir / "coverage_medians.tsv").exists()
+    summarize_mgf(str(unscored), output_root=str(out_dir))
+    assert not (out_dir / "coverage_medians.tsv").exists()

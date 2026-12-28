@@ -1389,6 +1389,11 @@ def summarize_mgf(
         raise ValueError(f"max_charge must be 'max' or '1less', got '{max_charge}'")
 
     os.makedirs(output_root, exist_ok=True)
+    # Written only when spectra are scored, so remove any earlier run's copy: it
+    # must not pass for the medians of this input.
+    medians_path = os.path.join(output_root, "coverage_medians.tsv")
+    if os.path.exists(medians_path):
+        os.remove(medians_path)
 
     stem = os.path.basename(output_root)
     log_path = os.path.join(output_root, stem + ".log")
@@ -1600,7 +1605,7 @@ def summarize_mgf(
                 )
             if cov_n > 0:
                 _write_tsv(
-                    os.path.join(output_root, "coverage_medians.tsv"),
+                    medians_path,
                     ["measure", "n_spectra", "median"],
                     [
                         (measure, stats["n_scored"], f"{stats['median']:.6f}")
