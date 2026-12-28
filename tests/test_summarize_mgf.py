@@ -1,4 +1,5 @@
 import csv
+import statistics
 
 import numpy as np
 import pytest
@@ -978,3 +979,44 @@ def test_summarize_writes_the_ion_coverage_plot(tmp_path):
     html = (out_dir / "summary.html").read_text()
     assert "Proportion of b/y ions matched by a peak" in html
     assert "ion_coverage.png" in html
+
+
+def test_summarize_writes_the_exact_coverage_medians(tmp_path):
+    """coverage_medians.tsv holds the exact median of each coverage measure."""
+    mgf_path = tmp_path / "test.mgf"
+    mgf_path.write_text(SMALL_MGF_ANNOTATED)
+    out_dir = tmp_path / "summary"
+
+    summarize_mgf(str(mgf_path), output_root=str(out_dir))
+
+    with open(out_dir / "fragment_coverage.tsv") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    with open(out_dir / "coverage_medians.tsv") as fh:
+        medians = {r["measure"]: r for r in csv.DictReader(fh, delimiter="\t")}
+    assert set(medians) == {"proportion_matched", "proportion_ions_matched"}
+    for measure in medians:
+        values = [float(row[measure]) for row in rows if row[measure] != ""]
+        assert int(medians[measure]["n_spectra"]) == len(values)
+        assert float(medians[measure]["median"]) == pytest.approx(
+            statistics.median(values), abs=1e-5
+        )
+
+
+def test_summarize_removes_stale_coverage_medians(tmp_path):
+    """A rerun that scores nothing must not leave the earlier medians behind."""
+    scored = tmp_path / "scored.mgf"
+    scored.write_text(SMALL_MGF_ANNOTATED)
+    unscored = tmp_path / "unscored.mgf"
+    unscored.write_text(
+        "".join(
+            line
+            for line in SMALL_MGF_ANNOTATED.splitlines(keepends=True)
+            if not line.startswith("SEQ=")
+        )
+    )
+    out_dir = tmp_path / "summary"
+
+    summarize_mgf(str(scored), output_root=str(out_dir))
+    assert (out_dir / "coverage_medians.tsv").exists()
+    summarize_mgf(str(unscored), output_root=str(out_dir))
+    assert not (out_dir / "coverage_medians.tsv").exists()

@@ -4,6 +4,9 @@
 
 ### Added
 
+- `summarize_mgf summarize`: the median of each coverage measure is written to
+  `coverage_medians.tsv`. The medians shown in the report are now exact rather
+  than estimated from the histogram bins.
 - `summarize_mgf fragment-coverage` and `summarize_mgf summarize`: a second
   coverage measure, the proportion of a peptide's theoretical b/y ions that
   are matched by a peak, alongside the existing proportion of peak intensity

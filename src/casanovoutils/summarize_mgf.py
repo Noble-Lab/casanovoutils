@@ -191,20 +191,6 @@ def _counter_stats(counter: Counter) -> dict | None:
     return {"min": min_val, "max": max_val, "median": median_val, "mean": mean_val}
 
 
-def _median_from_bins(bin_counts: np.ndarray, bin_edges: np.ndarray) -> float:
-    """Estimate median from pre-binned histogram data using bin-centre interpolation."""
-    total = bin_counts.sum()
-    if total == 0:
-        return 0.0
-    mid = total / 2.0
-    cumsum = 0
-    for i, count in enumerate(bin_counts):
-        cumsum += count
-        if cumsum >= mid:
-            return float((bin_edges[i] + bin_edges[i + 1]) / 2)
-    return float((bin_edges[-2] + bin_edges[-1]) / 2)
-
-
 # ---------------------------------------------------------------------------
 # C-terminal token extraction
 # ---------------------------------------------------------------------------
@@ -1403,6 +1389,11 @@ def summarize_mgf(
         raise ValueError(f"max_charge must be 'max' or '1less', got '{max_charge}'")
 
     os.makedirs(output_root, exist_ok=True)
+    # Written only when spectra are scored, so remove any earlier run's copy: it
+    # must not pass for the medians of this input.
+    medians_path = os.path.join(output_root, "coverage_medians.tsv")
+    if os.path.exists(medians_path):
+        os.remove(medians_path)
 
     stem = os.path.basename(output_root)
     log_path = os.path.join(output_root, stem + ".log")
@@ -1548,7 +1539,7 @@ def summarize_mgf(
                     "n_scored": cov_n,
                     "min": cov_min,
                     "max": cov_max,
-                    "median": _median_from_bins(cov_bin_counts, _cov_bin_edges),
+                    "median": float(np.median([r[6] for r in cov_results])),
                     "mean": cov_sum / cov_n,
                 }
             ion_coverage_stats = None
@@ -1557,7 +1548,15 @@ def summarize_mgf(
                     "n_scored": ion_n,
                     "min": ion_min,
                     "max": ion_max,
-                    "median": _median_from_bins(ion_bin_counts, _cov_bin_edges),
+                    "median": float(
+                        np.median(
+                            [
+                                p
+                                for r in cov_results
+                                if (p := _ion_proportion(r[7], r[8])) is not None
+                            ]
+                        )
+                    ),
                     "mean": ion_sum / ion_n,
                 }
 
@@ -1605,6 +1604,18 @@ def summarize_mgf(
                     ],
                 )
             if cov_n > 0:
+                _write_tsv(
+                    medians_path,
+                    ["measure", "n_spectra", "median"],
+                    [
+                        (measure, stats["n_scored"], f"{stats['median']:.6f}")
+                        for measure, stats in (
+                            ("proportion_matched", coverage_stats),
+                            ("proportion_ions_matched", ion_coverage_stats),
+                        )
+                        if stats
+                    ],
+                )
                 cov_tsv_path = os.path.join(output_root, "fragment_coverage.tsv")
                 _write_tsv(
                     cov_tsv_path,
