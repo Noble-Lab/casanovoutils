@@ -74,3 +74,26 @@ def test_refuses_to_overwrite(mgf, tmp_path):
 def test_output_must_differ_from_input(mgf):
     with pytest.raises(ValueError):
         filter_psms(mgf, mgf, overwrite=True)
+
+
+def test_ptm_map_rewrites_before_filtering(tmp_path):
+    ptm_map = tmp_path / "map.tsv"
+    ptm_map.write_text(
+        "site\tmodification\tbecomes_site\tbecomes_modification\n"
+        "K\tEthyl\tK\tDimethyl\n"
+        "N\tDeamidated\tD\t\n"
+    )
+    path = tmp_path / "in.mgf"
+    path.write_text(
+        _block("PEPTIDEK[Ethyl]", "2+", 1)
+        + _block("PEPN[Deamidated]TIDEK", "2+", 2)
+        + _block("PEPTIDEK[Oxidation]", "2+", 3)
+        + _block("PEPK[Ethyl]", "2+", 4)
+    )
+    out = tmp_path / "out.mgf"
+    filter_psms(path, out, min_length=6, ptm_map=ptm_map)
+    text = out.read_text()
+    assert "SEQ=PEPTIDEK[Dimethyl]" in text
+    assert "SEQ=PEPDTIDEK" in text
+    assert "SEQ=PEPTIDEK[Oxidation]" in text
+    assert "Ethyl" not in text and _scans(out) == ["1", "2", "3"]

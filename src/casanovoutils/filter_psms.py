@@ -2,7 +2,9 @@
 Remove annotated spectra by precursor charge or peptide length.
 
 Reads an annotated MGF file and writes a copy without the PSMs whose precursor
-charge or peptide length lies outside the given range. Peptide length is the
+charge or peptide length lies outside the given range. With a modification map, the
+``SEQ=`` lines are also rewritten first, as ``select_psms --ptm_map`` does, so that
+isobaric modifications are written one way. Peptide length is the
 number of residues of the ``SEQ=`` ProForma string; modifications do not add
 to it. Spectra with no ``SEQ=`` line are not PSMs and are copied unchanged.
 A PSM whose charge is missing or ambiguous is removed whenever a charge limit
@@ -21,6 +23,7 @@ from pyteomics import proforma
 
 from . import configure_logging
 from .mgfutils import _iter_raw_blocks
+from .select_psms import _SEQ_LINE_RE, convert_ptms, read_ptm_map
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,7 @@ def filter_psms(
     max_charge: Optional[int] = None,
     min_length: Optional[int] = None,
     max_length: Optional[int] = None,
+    ptm_map: Optional[PathLike] = None,
     overwrite: bool = False,
 ) -> None:
     """
@@ -75,6 +79,11 @@ def filter_psms(
         Keep only PSMs whose precursor charge lies in this range, inclusive.
     min_length, max_length : int, optional
         Keep only PSMs whose peptide has this many residues, inclusive.
+    ptm_map : PathLike, optional
+        Table that says how to rewrite modifications, in the format of
+        ``select_psms --ptm_map``. The sequences are rewritten before the length
+        is checked, and the rewritten sequence is written. A sequence the map
+        cannot be applied to unambiguously is left as it is and counted.
     overwrite : bool, optional
         If False (default), refuse to replace an existing output file.
     """
@@ -85,6 +94,7 @@ def filter_psms(
         raise FileExistsError(f"{outfile} exists. Use --overwrite to replace it.")
     outfile.parent.mkdir(parents=True, exist_ok=True)
     configure_logging()
+    conversions = read_ptm_map(ptm_map) if ptm_map is not None else None
 
     def _out_of_range(value, low, high) -> bool:
         if low is None and high is None:
@@ -94,6 +104,7 @@ def filter_psms(
         )
 
     n_total = n_unannotated = n_charge = n_length = n_kept = 0
+    n_converted = n_unconvertible = 0
     with open(outfile, "w") as out:
         for block in tqdm.tqdm(
             _iter_raw_blocks([mgf_file]), desc=f"Filtering {mgf_file}", unit="psm"
@@ -101,6 +112,16 @@ def filter_psms(
             n_total += 1
             header = _header(block)
             seq = header.get("SEQ")
+            if seq and conversions is not None:
+                new_seq = convert_ptms(seq, conversions)
+                if new_seq is None:
+                    n_unconvertible += 1
+                elif new_seq != seq:
+                    n_converted += 1
+                    block = _SEQ_LINE_RE.sub(
+                        lambda m: m.group(1) + new_seq, block, count=1
+                    )
+                    seq = new_seq
             if not seq:
                 n_unannotated += 1
             elif _out_of_range(_charge(header.get("CHARGE")), min_charge, max_charge):
@@ -118,6 +139,9 @@ def filter_psms(
     logger.info("PSMs removed: charge        : %d", n_charge)
     logger.info("PSMs removed: length        : %d", n_length)
     logger.info("PSMs kept                   : %d", n_kept)
+    if conversions is not None:
+        logger.info("Sequences rewritten by map  : %d", n_converted)
+        logger.info("Sequences map not applied   : %d", n_unconvertible)
 
 
 COMMANDS = filter_psms

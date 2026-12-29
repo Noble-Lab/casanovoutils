@@ -572,6 +572,7 @@ counts is printed.
 | `outfile` | path | required | Output MGF file; must differ from the input |
 | `--min_charge`, `--max_charge` | int | `None` | Keep charges in this range, inclusive |
 | `--min_length`, `--max_length` | int | `None` | Keep peptides with this many residues, inclusive |
+| `--ptm_map` | path | `None` | Modification map, in the format of `select_psms --ptm_map`; sequences are rewritten with it before the length is checked |
 | `--overwrite` | bool | `False` | Replace an existing output file |
 
 ```bash

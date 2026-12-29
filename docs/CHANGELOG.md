@@ -14,7 +14,8 @@
 
 - `casanovoutils filter_psms`: copy an annotated MGF file without the PSMs whose
   precursor charge or peptide length lies outside `--min_charge`/`--max_charge`
-  or `--min_length`/`--max_length`.
+  or `--min_length`/`--max_length`. With `--ptm_map`, the `SEQ=` lines are first rewritten as
+  `select_psms --ptm_map` does.
 - `summarize_mgf summarize`: the median of each coverage measure is written to
   `coverage_medians.tsv`. The medians shown in the report are now exact rather
   than estimated from the histogram bins.
