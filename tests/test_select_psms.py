@@ -12,7 +12,9 @@ import pytest
 from casanovoutils.select_psms import (
     PSM,
     Run,
+    convert_ptms,
     read_manifest,
+    read_ptm_map,
     runs_from_files,
     sample_psms,
     select_psms,
@@ -223,6 +225,50 @@ def test_rejects_bad_max_psms(make_input, tmp_path, max_psms):
         )
 
 
+@pytest.mark.parametrize("random_seed", ["abc", 1.5, True])
+def test_rejects_bad_random_seed(make_input, tmp_path, random_seed):
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match="random_seed"):
+        select_psms(
+            outfile=tmp_path / "out.mgf",
+            manifest=data.manifest,
+            random_seed=random_seed,
+        )
+
+
+def test_rejects_a_table_in_a_missing_directory_before_writing(make_input, tmp_path):
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(FileNotFoundError, match="no such directory"):
+        select_psms(
+            outfile=tmp_path / "out.mgf",
+            manifest=data.manifest,
+            selected_tsv=tmp_path / "missing" / "out.tsv",
+        )
+    assert not (tmp_path / "out.mgf").exists()
+
+
+def test_names_an_output_used_twice(make_input, tmp_path):
+    """An output ending in .log is also its own log."""
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match=r"the same file is used twice \(.*out.log\)"):
+        select_psms(outfile=tmp_path / "out.log", manifest=data.manifest)
+
+
+@pytest.mark.parametrize("outfile, table", [("out.mgf", "OUT.mgf"), ("out.LOG", None)])
+def test_rejects_new_outputs_differing_only_in_case(
+    make_input, tmp_path, outfile, table
+):
+    """On a case-insensitive filesystem these would be one file."""
+    data = make_input({("A", "r1"): [_block()]})
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(
+            outfile=tmp_path / outfile,
+            manifest=data.manifest,
+            selected_tsv=tmp_path / table if table else None,
+        )
+    assert not (tmp_path / outfile).exists()
+
+
 def test_never_overwrites_a_hard_linked_input(make_input, tmp_path):
     """Two names for one file resolve differently, so compare file identity."""
     data = make_input({("A", "r1"): [_block()]})
@@ -377,3 +423,235 @@ def test_manifest_errors(tmp_path, text, error, match):
     (tmp_path / "m.tsv").write_text(text)
     with pytest.raises(error, match=match):
         read_manifest(tmp_path / "m.tsv")
+
+
+# ---------------------------------------------------------------------------
+# ptm_map
+# ---------------------------------------------------------------------------
+
+PTM_MAP = (
+    "site\tmodification\tbecomes_site\tbecomes_modification\toccurrences\n"
+    "K\tEthyl\tK\tDimethyl\t211\n"
+    "N-term\tEthyl\tN-term\tDimethyl\t221\n"
+    "C-term\tMethyl\t\tAmidated\t5\n"
+    "N\tDeamidated\tD\t\t365062\n"
+    "Q\tDeamidated\tE\t\t370172\n"
+)
+
+
+def _ptm_map(tmp_path, text=PTM_MAP):
+    path = tmp_path / "ptm_map.tsv"
+    path.write_text(text)
+    return path
+
+
+def test_read_ptm_map(tmp_path):
+    assert read_ptm_map(_ptm_map(tmp_path)) == {
+        ("K", "Ethyl"): ("K", "Dimethyl"),
+        ("N-term", "Ethyl"): ("N-term", "Dimethyl"),
+        ("C-term", "Methyl"): ("C-term", "Amidated"),
+        ("N", "Deamidated"): ("D", None),
+        ("Q", "Deamidated"): ("E", None),
+    }
+
+
+@pytest.mark.parametrize(
+    "rows, match",
+    [
+        ("", "missing column"),
+        ("site\tmodification\tbecomes_site\n", "missing column"),
+        ("k\tEthyl\tK\tDimethyl\n", "not a residue"),
+        ("K\tEthyl\tKK\tDimethyl\n", "not a residue"),
+        ("K\t\tK\tDimethyl\n", "empty modification"),
+        ("N-term\tEthyl\tK\tDimethyl\n", "cannot move"),
+        ("N-term\tEthyl\tC-term\tEthyl\n", "cannot move"),
+        ("K\tEthyl\tN-term\tEthyl\n", "cannot become a terminus"),
+        ("K\tEthyl\tK\tDimethyl\nK\tEthyl\tK\tMethyl\n", "listed twice"),
+        (
+            "K\tEthyl\tK\tPropyl\nK\tPropyl\tK\tDimethyl\n",
+            "itself rewritten",
+        ),
+    ],
+)
+def test_ptm_map_errors(tmp_path, rows, match):
+    header = "site\tmodification\tbecomes_site\tbecomes_modification\n"
+    text = rows if rows == "" or rows.startswith("site") else header + rows
+    with pytest.raises(ValueError, match=match):
+        read_ptm_map(_ptm_map(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "seq, expected",
+    [
+        ("PEPK[Ethyl]TIDE", "PEPK[Dimethyl]TIDE"),
+        ("PEPKTIDE", "PEPKTIDE"),  # nothing to rewrite
+        ("PEPT[Ethyl]IDE", "PEPT[Ethyl]IDE"),  # Ethyl on T is not in the table
+        ("[Ethyl]-PEPTIDEK", "[Dimethyl]-PEPTIDEK"),
+        ("PEPTIDEK-[Methyl]", "PEPTIDEK-[Amidated]"),
+        ("PEPN[Deamidated]IDE", "PEPDIDE"),
+        ("PEQN[Deamidated]K[Ethyl]", "PEQDK[Dimethyl]"),
+        ("N[Deamidated][Phospho]PEPK", "D[Phospho]PEPK"),
+        ("R[Deamidated]PEPK", "R[Deamidated]PEPK"),  # only N and Q are rewritten
+        (
+            "[Acetyl]-N[Deamidated]PEPK[Ethyl]-[Methyl]",
+            "[Acetyl]-DPEPK[Dimethyl]-[Amidated]",
+        ),
+    ],
+)
+def test_convert_ptms(tmp_path, seq, expected):
+    assert convert_ptms(seq, read_ptm_map(_ptm_map(tmp_path))) == expected
+
+
+@pytest.mark.parametrize(
+    "seq",
+    [
+        "<[Carbamidomethyl]@C>PEPCIDE",
+        "PEP(TI)[Phospho]DE",
+        "{Glycan:Hex}PEPK",
+        "PEPK/2",
+    ],
+)
+def test_convert_ptms_leaves_other_proforma_alone(tmp_path, seq):
+    assert convert_ptms(seq, read_ptm_map(_ptm_map(tmp_path))) is None
+
+
+def test_ptm_map_merges_precursors_before_selecting(make_input, tmp_path):
+    """Two spellings of one modification are one precursor, so only one is kept."""
+    blocks = {
+        ("A", "r1"): [_block(seq="PEPK[Ethyl]TIDE", scan=1)],
+        ("B", "r1"): [_block(seq="PEPK[Dimethyl]TIDE", scan=2)],
+    }
+    data = make_input(blocks)
+    assert len(_run(data, max_psms=1)[1]) == 2
+    text, rows = _run(data, max_psms=1, ptm_map=_ptm_map(tmp_path))
+    assert [r["n_available"] for r in rows] == ["2"]
+    assert [r["sequence"] for r in rows] == ["PEPK[Dimethyl]TIDE"]
+    assert rows[0]["original_sequence"] in ("PEPK[Ethyl]TIDE", "PEPK[Dimethyl]TIDE")
+    assert "SEQ=PEPK[Dimethyl]TIDE\n" in text and "Ethyl" not in text
+
+
+def test_ptm_map_rewrites_the_selected_spectrum_only_in_its_seq_line(
+    make_input, tmp_path
+):
+    data = make_input({("A", "r1"): [_block(seq="PEQN[Deamidated]K", scan=4)]})
+    text, rows = _run(data, ptm_map=_ptm_map(tmp_path))
+    assert text == _block(seq="PEQDK", scan=4)
+    assert rows[0]["sequence"] == "PEQDK"
+    assert rows[0]["original_sequence"] == "PEQN[Deamidated]K"
+
+
+def test_deamidated_residue_and_its_product_are_one_precursor(make_input, tmp_path):
+    data = make_input(
+        {
+            ("A", "r1"): [_block(seq="PEPN[Deamidated]K", scan=1)],
+            ("B", "r1"): [_block(seq="PEPDK", scan=2)],
+        }
+    )
+    _, rows = _run(data, max_psms=1, ptm_map=_ptm_map(tmp_path))
+    assert len(rows) == 1 and rows[0]["n_available"] == "2"
+
+
+def test_without_ptm_map_the_table_has_no_original_sequence(make_input):
+    data = make_input({("A", "r1"): [_block()]})
+    assert "original_sequence" not in _run(data)[1][0]
+
+
+def test_ptm_map_leaves_other_proforma_alone_and_says_so(make_input, tmp_path):
+    seq = "PEP(TI)[Phospho]DE"
+    data = make_input({("A", "r1"): [_block(seq=seq)]})
+    text, rows = _run(data, ptm_map=_ptm_map(tmp_path))
+    assert rows[0]["sequence"] == seq and text == _block(seq=seq)
+    assert "Left 1 sequences as they are" in (tmp_path / "out.log").read_text()
+
+
+def test_a_bad_ptm_map_fails_before_anything_is_written(make_input, tmp_path):
+    data = make_input({("A", "r1"): [_block()]})
+    bad = _ptm_map(tmp_path, "site\tmodification\n")
+    with pytest.raises(ValueError, match="missing column"):
+        select_psms(outfile=tmp_path / "out.mgf", manifest=data.manifest, ptm_map=bad)
+    assert not (tmp_path / "out.mgf").exists()
+
+
+def test_never_overwrites_the_ptm_map(make_input, tmp_path):
+    data = make_input({("A", "r1"): [_block()]})
+    path = _ptm_map(tmp_path)
+    with pytest.raises(ValueError, match="same file"):
+        select_psms(outfile=path, manifest=data.manifest, ptm_map=path)
+    assert path.read_text() == PTM_MAP
+
+
+def _map_text(*rows):
+    header = "site\tmodification\tbecomes_site\tbecomes_modification\n"
+    return header + "".join("\t".join(row) + "\n" for row in rows)
+
+
+@pytest.mark.parametrize(
+    "target", ["[Dimethyl]", "Dimethyl]", '"a\nb"', '"a\rb"', '"\n"', '" \r"']
+)
+def test_ptm_map_rejects_modification_text_that_would_break_seq(tmp_path, target):
+    text = _map_text(("K", "Ethyl", "K", target))
+    with pytest.raises(ValueError, match="bracket or a control character"):
+        read_ptm_map(_ptm_map(tmp_path, text))
+
+
+def test_retained_modifications_follow_a_residue_that_changes(tmp_path):
+    """N[Deamidated][Ethyl] is D[Ethyl], which then merges like any other D[Ethyl]."""
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "Deamidated", "D", ""), ("D", "Ethyl", "D", "Dimethyl")),
+        )
+    )
+    assert convert_ptms("PEPN[Deamidated][Ethyl]K", ptm_map) == "PEPD[Dimethyl]K"
+    assert convert_ptms("PEPD[Ethyl]K", ptm_map) == "PEPD[Dimethyl]K"
+
+
+def test_two_residue_changes_on_one_residue_are_not_guessed(tmp_path):
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "+0.984016", "D", ""), ("N", "+14.01565", "Q", "")),
+        )
+    )
+    assert convert_ptms("PEN[+0.984016][+14.01565]K", ptm_map) is None
+    assert convert_ptms("PEN[+14.01565][+0.984016]K", ptm_map) is None
+    assert convert_ptms("PEN[+0.984016]K", ptm_map) == "PEDK"
+
+
+def test_an_ambiguous_sequence_is_left_alone_and_counted(make_input, tmp_path, caplog):
+    seq = "PEN[+0.984016][+14.01565]K"
+    ptm_map = _ptm_map(
+        tmp_path, _map_text(("N", "+0.984016", "D", ""), ("N", "+14.01565", "Q", ""))
+    )
+    data = make_input({("A", "r1"): [_block(seq=seq)]})
+    text, rows = _run(data, ptm_map=ptm_map)
+    assert rows[0]["sequence"] == seq and text == _block(seq=seq)
+    assert "Left 1 sequences as they are" in caplog.text
+
+
+def test_a_map_without_rows_still_reports_and_adds_the_column(
+    make_input, tmp_path, caplog
+):
+    caplog.set_level("INFO")
+    data = make_input({("A", "r1"): [_block(seq="PEP(TI)[Phospho]DE"), _block(scan=2)]})
+    _, rows = _run(data, ptm_map=_ptm_map(tmp_path, _map_text()))
+    assert all(r["original_sequence"] == r["sequence"] for r in rows)
+    assert "Rewrote the modifications of 0 of 2 PSMs" in caplog.text
+    assert "Left 1 sequences as they are" in caplog.text
+
+
+def test_an_empty_target_still_removes_the_modification(tmp_path):
+    ptm_map = read_ptm_map(_ptm_map(tmp_path, _map_text(("K", "Ethyl", "K", ""))))
+    assert convert_ptms("PEPK[Ethyl]", ptm_map) == "PEPK"
+
+
+def test_a_fallback_row_that_moves_the_modification_is_not_half_applied(tmp_path):
+    """N[Deamidated][+14.01565]: the D row would also turn D into E."""
+    ptm_map = read_ptm_map(
+        _ptm_map(
+            tmp_path,
+            _map_text(("N", "Deamidated", "D", ""), ("D", "+14.01565", "E", "")),
+        )
+    )
+    assert convert_ptms("PEPN[Deamidated][+14.01565]K", ptm_map) is None
+    assert convert_ptms("PEPD[+14.01565]K", ptm_map) == "PEPEK"
