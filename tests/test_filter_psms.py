@@ -1,5 +1,7 @@
 """Tests for casanovoutils.filter_psms."""
 
+import os
+
 import pytest
 
 from casanovoutils.filter_psms import filter_psms
@@ -74,3 +76,49 @@ def test_refuses_to_overwrite(mgf, tmp_path):
 def test_output_must_differ_from_input(mgf):
     with pytest.raises(ValueError):
         filter_psms(mgf, mgf, overwrite=True)
+
+
+@pytest.mark.parametrize("link", [os.link, os.symlink])
+def test_output_must_not_be_a_link_to_the_input(mgf, tmp_path, link):
+    out = tmp_path / "out.mgf"
+    link(mgf, out)
+    before = mgf.read_text()
+    with pytest.raises(ValueError):
+        filter_psms(mgf, out, overwrite=True)
+    assert mgf.read_text() == before
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_missing_input_leaves_no_trace(tmp_path, overwrite):
+    out = tmp_path / "out.mgf"
+    if overwrite:
+        out.write_text("previous")
+    with pytest.raises(FileNotFoundError):
+        filter_psms(tmp_path / "absent.mgf", out, overwrite=overwrite)
+    assert [p.name for p in tmp_path.iterdir()] == (["out.mgf"] if overwrite else [])
+    assert not overwrite or out.read_text() == "previous"
+
+
+def test_does_not_replace_output_created_meanwhile(mgf, tmp_path, monkeypatch):
+    out = tmp_path / "out.mgf"
+
+    def _other_run_creates_output():
+        out.write_text("other run")
+
+    # configure_logging runs between the existence check and the write.
+    monkeypatch.setattr(
+        "casanovoutils.filter_psms.configure_logging", _other_run_creates_output
+    )
+    with pytest.raises(FileExistsError):
+        filter_psms(mgf, out)
+    assert out.read_text() == "other run"
+
+
+def test_unparseable_sequence_is_counted_separately(tmp_path, caplog):
+    path, out = tmp_path / "in.mgf", tmp_path / "out.mgf"
+    path.write_text(_block("PEPTM+15.995IDEK", "2+", 1))
+    with caplog.at_level("INFO"):
+        filter_psms(path, out, min_length=6)
+    assert _scans(out) == []
+    assert any("unparseable" in m and m.endswith(" 1") for m in caplog.messages)
+    assert any("removed: length" in m and m.endswith(" 0") for m in caplog.messages)

@@ -563,8 +563,13 @@ Copy an annotated MGF file without the PSMs whose precursor charge or peptide
 length lies outside a range. Peptide length is the number of residues in the
 `SEQ=` ProForma string; modifications do not add to it. Spectra without a
 `SEQ=` field are not PSMs and are copied unchanged. When a charge limit is
-given, a PSM whose charge is missing or ambiguous is removed. A log of the
-counts is printed.
+given, a PSM whose charge is missing or ambiguous is removed. When a length
+limit is given, a PSM whose `SEQ=` cannot be parsed is removed, and counted
+separately. A log of the counts is printed.
+
+Global header lines, before the first `BEGIN IONS`, are not copied to the
+output. A global `CHARGE=` is therefore not applied: a PSM with no `CHARGE=` of
+its own counts as missing its charge.
 
 | Argument | Type | Default | Description |
 | --- | --- | --- | --- |
