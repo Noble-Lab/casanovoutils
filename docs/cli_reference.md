@@ -32,6 +32,7 @@ casanovoutils
 │   ├── peak-counts
 │   └── peptide-lengths
 ├── datasets        — Create train/val/test splits from MGF files
+├── filter_psms     — Remove PSMs outside a range of charges or peptide lengths
 ├── graphloss       — Plot Casanovo training/validation loss curves
 ├── residues        — Residue mass table utilities
 ├── select_psms     — Sample PSMs per precursor across experiments and runs
@@ -552,6 +553,35 @@ back to other tools via `--residues_path`.
 
 ```bash
 casanovoutils residues my_residues.yaml
+```
+
+---
+
+## `casanovoutils filter_psms`
+
+Copy an annotated MGF file without the PSMs whose precursor charge or peptide
+length lies outside a range. Peptide length is the number of residues in the
+`SEQ=` ProForma string; modifications do not add to it. Spectra without a
+`SEQ=` field are not PSMs and are copied unchanged. When a charge limit is
+given, a PSM whose charge is missing or ambiguous is removed. When a length
+limit is given, a PSM whose `SEQ=` cannot be parsed is removed, and counted
+separately. A log of the counts is printed.
+
+Global header lines, before the first `BEGIN IONS`, are not copied to the
+output. A global `CHARGE=` is therefore not applied: a PSM with no `CHARGE=` of
+its own counts as missing its charge.
+
+| Argument | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mgf_file` | path | required | Annotated MGF file |
+| `outfile` | path | required | Output MGF file; must differ from the input |
+| `--min_charge`, `--max_charge` | int | `None` | Keep charges in this range, inclusive |
+| `--min_length`, `--max_length` | int | `None` | Keep peptides with this many residues, inclusive |
+| `--overwrite` | bool | `False` | Replace an existing output file |
+
+```bash
+casanovoutils filter_psms in.mgf out.mgf --min_charge 2 --max_charge 4 \
+  --min_length 6 --max_length 50
 ```
 
 ---
