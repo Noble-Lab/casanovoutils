@@ -921,11 +921,11 @@ def test_a_neutral_loss_peak_counts_its_ion_as_matched(tmp_path):
     "loss, expected", [("-H2O", 1), ("-NH3", 1), ("-H", 0), ("-CO", 0)]
 )
 def test_only_water_and_ammonia_losses_count(tmp_path, loss, expected):
-    """Rarer losses are annotated, but do not show that the ion was seen."""
+    """Rarer losses do not show that the ion was seen."""
     seq, charge = "PEPTIDEK", 2
     mz = _theoretical_by_ions(seq, 1)[("y3", 1, loss)]
     row = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, [mz]))
-    assert int(row["n_matched"]) == 1
+    assert int(row["n_matched"]) == expected
     assert int(row["n_ions_matched"]) == expected
 
 
@@ -1020,3 +1020,14 @@ def test_summarize_removes_stale_coverage_medians(tmp_path):
     assert (out_dir / "coverage_medians.tsv").exists()
     summarize_mgf(str(unscored), output_root=str(out_dir))
     assert not (out_dir / "coverage_medians.tsv").exists()
+
+
+@pytest.mark.parametrize(
+    "loss, expected", [("-H2O", 1.0), ("-NH3", 1.0), ("-H", 0.0), ("-CO", 0.0)]
+)
+def test_intensity_coverage_uses_the_same_losses(tmp_path, loss, expected):
+    """A peak explained only by a rarer loss adds no intensity coverage."""
+    seq, charge = "PEPTIDEK", 2
+    mz = _theoretical_by_ions(seq, 1)[("y3", 1, loss)]
+    row = _coverage_row(tmp_path, _mgf_with_peaks(seq, charge, [mz]))
+    assert float(row["proportion_matched"]) == pytest.approx(expected)

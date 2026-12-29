@@ -341,7 +341,7 @@ other scripts can read it.
 | `--tolerance_unit` | str | `"Da"` | Tolerance unit: `"ppm"` or `"Da"` |
 | `--workers` | int | `1` | Parallel worker processes for coverage annotation |
 | `--max_charge` | str | `"1less"` | Max fragment charge: `"max"` or `"1less"` |
-| `--neutral_losses` | bool | `True` | Include neutral losses in annotation |
+| `--neutral_losses` | bool | `True` | Include water and ammonia losses in annotation |
 
 **Example:**
 
@@ -410,8 +410,8 @@ correctly matched peak can have high intensity coverage and low ion coverage.
 
 An ion counts as matched if a peak is annotated as the ion itself or as its
 water or ammonia loss, isotope peaks included; a y5 seen only as y5-H2O still
-counts. Other neutral losses count towards intensity coverage but not here,
-because they match too many peaks by chance. Each (ion, fragment charge) pair counts
+counts. Both measures use only these ions: no other neutral loss is annotated,
+because the rarer ones match too many peaks by chance. Each (ion, fragment charge) pair counts
 once however many peaks carry it. The denominator is `2 * (n_residues - 1) *
 k` ions, where *k* is the precursor charge with `--max_charge max`, or the
 precursor charge minus one (at least 1) with `--max_charge 1less`. A
@@ -429,7 +429,7 @@ left empty and it is left out of the ion coverage histogram.
 | `--output_ion_plot` | path | `"ion_coverage.png"` | Ion coverage histogram |
 | `--workers` | int | `1` | Parallel worker processes |
 | `--max_charge` | str | `"1less"` | Max fragment charge: `"max"` or `"1less"` |
-| `--neutral_losses` | bool | `True` | Include neutral losses |
+| `--neutral_losses` | bool | `True` | Include water and ammonia losses |
 
 The summary TSV holds `scan`, `filename`, `sequence`, `charge`, `n_peaks`,
 `n_matched`, `proportion_matched`, `n_ions_matched`, `n_ions_total` and

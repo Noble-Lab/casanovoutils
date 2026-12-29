@@ -6,12 +6,12 @@ fragment-coverage:
     spectrum in an annotated MGF file:
 
       * intensity coverage: the proportion of total peak intensity explained
-        by b- and y-ions (including neutral losses);
+        by b- and y-ions (including water and ammonia losses);
       * ion coverage: the proportion of the peptide's theoretical b- and
         y-ions that are matched by a peak. An ion counts as matched if its
         own peak is present or if its water or ammonia loss peak is (isotope
         peaks of these included), so this measures how much of the fragment
-        ion series is seen. Other neutral losses do not count here.
+        ion series is seen. Neither measure counts other neutral losses.
 
     The peptide annotation is read from the SEQ= field (ProForma notation).
 
@@ -613,9 +613,10 @@ def _n_theoretical_by_ions(seq: str, charge: int, max_charge: str) -> int:
     return 2 * (n_residues - 1) * max_ion_charge
 
 
-# Neutral losses that count towards ion coverage. The many rarer losses match
-# so many peaks by chance that they would blur right and wrong peptides.
-_ION_COVERAGE_LOSSES = (None, "-H2O", "-NH3")
+# The only neutral losses annotated, for both coverage measures: water and
+# ammonia. The many rarer losses match so many peaks by chance that they would
+# blur right and wrong peptides.
+_NEUTRAL_LOSSES = {"NH3": -17.026549, "H2O": -18.010565}
 
 
 def _count_matched_by_ions(spectrum) -> int:
@@ -630,7 +631,7 @@ def _count_matched_by_ions(spectrum) -> int:
     for ann in spectrum.annotation:
         for frag in ann.fragment_annotations:
             ion_type = getattr(frag, "ion_type", "")
-            if ion_type[:1] in ("b", "y") and frag.neutral_loss in _ION_COVERAGE_LOSSES:
+            if ion_type[:1] in ("b", "y"):
                 matched.add((ion_type, frag.charge))
     return len(matched)
 
@@ -688,7 +689,7 @@ def _annotate_chunk(args):
                 ion_types="by",
                 max_isotope=1,
                 max_ion_charge=max_ion_charge,
-                neutral_losses=neutral_losses,
+                neutral_losses=_NEUTRAL_LOSSES if neutral_losses else False,
             )
         except LarkError as e:
             results.append(("lark_error", scan, seq, str(e)))
@@ -817,7 +818,7 @@ def _compute_coverage_results(
                     ion_types="by",
                     max_isotope=1,
                     max_ion_charge=max_ion_charge,
-                    neutral_losses=neutral_losses,
+                    neutral_losses=_NEUTRAL_LOSSES if neutral_losses else False,
                 )
             except LarkError as e:
                 raise RuntimeError(
