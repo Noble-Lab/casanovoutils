@@ -43,6 +43,7 @@ faq
 api/mgfutils
 api/mzmlutils
 api/select_psms
+api/filter_psms
 api/denovoutils
 api/preccov
 api/residues

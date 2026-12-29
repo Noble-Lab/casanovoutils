@@ -1,0 +1,131 @@
+"""
+Remove annotated spectra by precursor charge or peptide length.
+
+Reads an annotated MGF file and writes a copy without the PSMs whose precursor
+charge or peptide length lies outside the given range. Peptide length is the
+number of residues of the ``SEQ=`` ProForma string; modifications do not add
+to it. Spectra with no ``SEQ=`` line are not PSMs and are copied unchanged.
+A PSM whose charge is missing or ambiguous is removed whenever a charge limit
+applies, since it cannot be checked.
+"""
+
+import logging
+import pathlib
+import re
+from os import PathLike
+from typing import Optional
+
+import fire
+import tqdm
+from pyteomics import proforma
+
+from . import configure_logging
+from .mgfutils import _iter_raw_blocks
+
+logger = logging.getLogger(__name__)
+
+_CHARGE_RE = re.compile(r"\s*\+?(\d+)\+?\s*")
+
+
+def _header(block: str) -> dict[str, str]:
+    """Return the ``KEY=value`` lines of a raw MGF block, with upper-case keys."""
+    header = {}
+    for line in block.splitlines()[1:]:
+        if line[:1].isdigit():
+            break
+        key, sep, value = line.partition("=")
+        if sep:
+            header.setdefault(key.strip().upper(), value.strip())
+    return header
+
+
+def _charge(value: Optional[str]) -> Optional[int]:
+    """Return a single positive charge, or ``None`` if missing or ambiguous."""
+    match = _CHARGE_RE.fullmatch(value or "")
+    return (int(match.group(1)) or None) if match else None
+
+
+def _length(seq: str) -> Optional[int]:
+    """Return the number of residues of a ProForma sequence, or ``None``."""
+    try:
+        return len(proforma.parse(seq)[0])
+    except Exception:
+        return None
+
+
+def filter_psms(
+    mgf_file: PathLike,
+    outfile: PathLike,
+    min_charge: Optional[int] = None,
+    max_charge: Optional[int] = None,
+    min_length: Optional[int] = None,
+    max_length: Optional[int] = None,
+    overwrite: bool = False,
+) -> None:
+    """
+    Remove PSMs outside a range of precursor charges or peptide lengths.
+
+    Parameters
+    ----------
+    mgf_file : PathLike
+        Input annotated MGF file.
+    outfile : PathLike
+        Output MGF file.
+    min_charge, max_charge : int, optional
+        Keep only PSMs whose precursor charge lies in this range, inclusive.
+    min_length, max_length : int, optional
+        Keep only PSMs whose peptide has this many residues, inclusive.
+    overwrite : bool, optional
+        If False (default), refuse to replace an existing output file.
+    """
+    mgf_file, outfile = pathlib.Path(mgf_file), pathlib.Path(outfile)
+    if outfile.resolve() == mgf_file.resolve():
+        raise ValueError("The output file must differ from the input file.")
+    if outfile.exists() and not overwrite:
+        raise FileExistsError(f"{outfile} exists. Use --overwrite to replace it.")
+    outfile.parent.mkdir(parents=True, exist_ok=True)
+    configure_logging()
+
+    def _out_of_range(value, low, high) -> bool:
+        if low is None and high is None:
+            return False
+        return value is None or (
+            (low is not None and value < low) or (high is not None and value > high)
+        )
+
+    n_total = n_unannotated = n_charge = n_length = n_kept = 0
+    with open(outfile, "w") as out:
+        for block in tqdm.tqdm(
+            _iter_raw_blocks([mgf_file]), desc=f"Filtering {mgf_file}", unit="psm"
+        ):
+            n_total += 1
+            header = _header(block)
+            seq = header.get("SEQ")
+            if not seq:
+                n_unannotated += 1
+            elif _out_of_range(_charge(header.get("CHARGE")), min_charge, max_charge):
+                n_charge += 1
+                continue
+            elif _out_of_range(_length(seq), min_length, max_length):
+                n_length += 1
+                continue
+            else:
+                n_kept += 1
+            out.write(block if block.endswith("\n") else block + "\n")
+
+    logger.info("Spectra read                : %d", n_total)
+    logger.info("Without SEQ= (copied)       : %d", n_unannotated)
+    logger.info("PSMs removed: charge        : %d", n_charge)
+    logger.info("PSMs removed: length        : %d", n_length)
+    logger.info("PSMs kept                   : %d", n_kept)
+
+
+COMMANDS = filter_psms
+
+
+def main() -> None:
+    fire.Fire(COMMANDS)
+
+
+if __name__ == "__main__":
+    main()
