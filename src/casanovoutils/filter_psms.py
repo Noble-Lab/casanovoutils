@@ -8,10 +8,15 @@ isobaric modifications are written one way. Peptide length is the
 number of residues of the ``SEQ=`` ProForma string; modifications do not add
 to it. Spectra with no ``SEQ=`` line are not PSMs and are copied unchanged.
 A PSM whose charge is missing or ambiguous is removed whenever a charge limit
-applies, since it cannot be checked.
+applies, since it cannot be checked, and so is a PSM whose ``SEQ=`` cannot be
+parsed whenever a length limit applies.
+
+Global header lines, before the first ``BEGIN IONS``, are not copied, and a
+global ``CHARGE=`` is not applied to the spectra.
 """
 
 import logging
+import os
 import pathlib
 import re
 from os import PathLike
@@ -88,7 +93,10 @@ def filter_psms(
         If False (default), refuse to replace an existing output file.
     """
     mgf_file, outfile = pathlib.Path(mgf_file), pathlib.Path(outfile)
-    if outfile.resolve() == mgf_file.resolve():
+    # samefile also catches hard links, whose resolved paths differ.
+    if outfile.resolve() == mgf_file.resolve() or (
+        outfile.exists() and mgf_file.exists() and outfile.samefile(mgf_file)
+    ):
         raise ValueError("The output file must differ from the input file.")
     if outfile.exists() and not overwrite:
         raise FileExistsError(f"{outfile} exists. Use --overwrite to replace it.")
@@ -103,9 +111,18 @@ def filter_psms(
             (low is not None and value < low) or (high is not None and value > high)
         )
 
-    n_total = n_unannotated = n_charge = n_length = n_kept = 0
+    n_total = n_unannotated = n_charge = n_length = n_unparsed = n_kept = 0
     n_converted = n_unconvertible = 0
-    with open(outfile, "w") as out:
+
+    # Write to a temporary sibling, so that a failed or interrupted run leaves
+    # any existing output as it was. Resolving keeps a symlinked outfile a link.
+    target = outfile.resolve()
+    partial = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    claimed = False
+
+    def _filter(out) -> None:
+        nonlocal n_total, n_unannotated, n_charge, n_length, n_unparsed, n_kept
+        nonlocal n_converted, n_unconvertible
         for block in tqdm.tqdm(
             _iter_raw_blocks([mgf_file]), desc=f"Filtering {mgf_file}", unit="psm"
         ):
@@ -127,17 +144,36 @@ def filter_psms(
             elif _out_of_range(_charge(header.get("CHARGE")), min_charge, max_charge):
                 n_charge += 1
                 continue
-            elif _out_of_range(_length(seq), min_length, max_length):
-                n_length += 1
-                continue
             else:
+                length = _length(seq)
+                if _out_of_range(length, min_length, max_length):
+                    if length is None:
+                        n_unparsed += 1
+                    else:
+                        n_length += 1
+                    continue
                 n_kept += 1
             out.write(block if block.endswith("\n") else block + "\n")
+
+    try:
+        if not overwrite:
+            # Exclusive create: of two concurrent runs, only one gets the name.
+            open(target, "x").close()
+            claimed = True
+        with open(partial, "w") as out:
+            _filter(out)
+        os.replace(partial, target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        if claimed:
+            target.unlink(missing_ok=True)
+        raise
 
     logger.info("Spectra read                : %d", n_total)
     logger.info("Without SEQ= (copied)       : %d", n_unannotated)
     logger.info("PSMs removed: charge        : %d", n_charge)
     logger.info("PSMs removed: length        : %d", n_length)
+    logger.info("PSMs removed: unparseable   : %d", n_unparsed)
     logger.info("PSMs kept                   : %d", n_kept)
     if conversions is not None:
         logger.info("Sequences rewritten by map  : %d", n_converted)
