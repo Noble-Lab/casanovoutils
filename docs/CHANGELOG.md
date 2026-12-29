@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- `summarize_mgf fragment-coverage` and `summarize_mgf summarize`: the
+  proportion of peak intensity matched now counts only b/y ions and their water
+  and ammonia losses, isotope peaks included, the same ions as the proportion of
+  b/y ions matched. It previously counted every neutral loss, so its values are
+  lower than before.
+
 ### Added
 
 - `summarize_mgf summarize`: the median of each coverage measure is written to
